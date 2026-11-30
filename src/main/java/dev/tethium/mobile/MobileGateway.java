@@ -91,6 +91,15 @@ public final class MobileGateway implements AutoCloseable {
     }
     // ---- adb over Wi-Fi: silent installs when configured ----
     public JsonNode adbStatus(){return adb.status();}
+    /** «Найти телефон»: an open app rings at once over its link; a closed one is reached over adb when Wi-Fi debugging is set up. */
+    public JsonNode ring(int seconds){
+        int sent=0;
+        for(var l:List.copyOf(links))if(l.ring(seconds))sent++;
+        String viaAdb="";boolean adbOk=false;
+        if(adb.configured())try{adb.ring(seconds);adbOk=true;}catch(Exception e){viaAdb=e.getMessage();}
+        if(sent==0&&!adbOk)throw new IllegalStateException(adb.configured()?"Телефон не на связи: "+viaAdb:"Телефон не на связи: приложение закрыто, а отладка по Wi-Fi не настроена");
+        return Json.object("links",sent,"adb",adbOk,"adbError",viaAdb);
+    }
     public JsonNode adbPair(JsonNode body)throws Exception{return adb.pair(body.path("address").asText(),body.path("code").asText());}
     public JsonNode adbConnect(JsonNode body)throws Exception{return adb.connect(body.path("address").asText());}
     public JsonNode adbForget()throws IOException{return adb.forget();}
@@ -201,6 +210,7 @@ public final class MobileGateway implements AutoCloseable {
         private Frame read()throws IOException{byte[] raw=channel.read();if(raw.length<2)throw new IOException("Empty frame");int kind=raw[0]&255;if(kind==Frames.HELLO)reader=new Tbin.Reader();return new Frame(kind,wire2?PhoneWire.decode(kind,reader.decode(raw,1)):reader.decode(raw,1));}
         private void send(int kind,JsonNode body)throws IOException{synchronized(sendLock){channel.send(writer.encode(kind,wire2?PhoneWire.encode(kind,body):body));}}
         private void kick(){synchronized(wake){dirty=true;wake.notifyAll();}}
+        boolean ring(int seconds){synchronized(handshake){try{send(Frames.RING,Json.object("seconds",seconds));return true;}catch(IOException e){return false;}}}
         void close(){channel.close();synchronized(wake){dirty=true;wake.notifyAll();}}
         private void respond(JsonNode request){
             int id=request.path("id").asInt();

@@ -274,6 +274,7 @@ public final class HostService implements AutoCloseable {
         if(path.equals("/mobile/adb/pair")) { startMobile(); return mobile.adbPair(body); }
         if(path.equals("/mobile/adb/connect")) { startMobile(); return mobile.adbConnect(body); }
         if(path.equals("/mobile/adb/forget")) { startMobile(); return mobile.adbForget(); }
+        if(path.equals("/mobile/ring")) { startMobile(); return mobile.ring(body==null?20:body.path("seconds").asInt(20)); }
         if(path.equals("/mobile/adb/install")) { startMobile(); return mobile.adbInstall(body); }
         if(path.equals("/updates/restart/prepare")){if(!body.path("confirmed").asBoolean())throw new IllegalArgumentException("Требуется явное разрешение на остановку задач");return prepareRestart(body.path("id").asText());}
         if(path.equals("/updates/restart/stop")){var plan=WorkloadRestart.read(data,body.path("id").asText());if(plan==null||plan.path("completed").asBoolean()||!draining||!body.path("confirmed").asBoolean())throw new IllegalArgumentException("Нет подготовленного перезапуска");for(String id:List.copyOf(running.keySet()))stopRunning(id);return health();}

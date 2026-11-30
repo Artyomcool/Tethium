@@ -385,7 +385,10 @@ public final class WorkspaceFrame extends JFrame {
         var actions = new JPanel(); actions.setLayout(new BoxLayout(actions, BoxLayout.X_AXIS)); actions.setOpaque(false);
         var addProject = Theme.button("Проект", "Добавить каталог проекта", this::addProject); addProject.setIcon(Theme.icon("project-add")); Theme.toolbar(addProject); addProject.setVisible(!host.remote());
         var addSession = Theme.button("Сессия", "Новая сессия в выбранном проекте", this::newSession); addSession.setIcon(Theme.icon("session-new")); Theme.toolbar(addSession);
-        var phone = Theme.iconButton("phone", "Подключить телефон по Wi-Fi", () -> MobileConnectDialog.open(this)); phone.getAccessibleContext().setAccessibleName("Подключить телефон"); phone.setVisible(!host.remote());
+        var phoneMenu = new JPopupMenu(); var phoneHolder = new JButton[1];
+        var connectPhone = new JMenuItem("Подключить телефон…"); connectPhone.addActionListener(e -> MobileConnectDialog.open(this)); phoneMenu.add(connectPhone);
+        var findPhone = new JMenuItem("Найти телефон — позвонить"); findPhone.setName("phone.find"); findPhone.addActionListener(e -> findPhone()); phoneMenu.add(findPhone);
+        var phone = Theme.iconButton("phone", "Телефон: подключить или найти", () -> phoneMenu.show(phoneHolder[0], 0, phoneHolder[0].getHeight())); phoneHolder[0] = phone; phone.getAccessibleContext().setAccessibleName("Подключить телефон"); phone.setVisible(!host.remote());
         for (var button : List.of(addProject, addSession, phone, Theme.iconButton("more","Настройки",this::workspaceSettings))) { if (!button.isVisible()) continue; if (actions.getComponentCount() > 0) actions.add(Box.createHorizontalStrut(Theme.UNIT)); actions.add(button); }
         brand.add(actions, BorderLayout.WEST);
         // The icon of the first button, not its invisible frame, lines up with the text of the panels below.
@@ -1350,6 +1353,13 @@ public final class WorkspaceFrame extends JFrame {
         JOptionPane.showMessageDialog(this, new JScrollPane(area), "Действия агента", JOptionPane.PLAIN_MESSAGE);
     }
     @FunctionalInterface private interface Work { void run() throws Exception; }
+    /** Makes the phone ring loudly for a while: over its link when the app is open, over adb when it is closed. */
+    private void findPhone() {
+        if (!disposed) io.submit(() -> { try { var r = host.post("/mobile/ring", Json.object("seconds", 20));
+            String how = r.path("links").asInt() > 0 ? "через приложение" : "через отладку по Wi-Fi";
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Телефон звонит " + how + " — около 20 секунд или пока не нажмёте «Нашёл».", "Найти телефон", JOptionPane.INFORMATION_MESSAGE));
+        } catch (Exception e) { SwingUtilities.invokeLater(() -> error(e)); } });
+    }
     private void action(Work work) { if (!disposed) io.submit(() -> { try { work.run(); poller.execute(this::poll); } catch (Exception e) { SwingUtilities.invokeLater(() -> error(e)); } }); }
     private void error(Exception e) { if (!disposed) JOptionPane.showMessageDialog(this, e.getMessage(), "Tethium", JOptionPane.ERROR_MESSAGE); }
     public JTextArea inputArea() { return input; }

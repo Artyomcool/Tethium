@@ -60,6 +60,12 @@ public final class AdbInstaller {
         if (!ok) throw new IllegalStateException(trim(out));
         return Json.object("ok", true, "packageName", packageName, "versionCode", installedVersion(packageName), "output", trim(out));
     }
+    /** Rings the phone through the app's receiver; works while the app is closed. */
+    public synchronized void ring(int seconds) throws Exception {
+        if (!ensureConnected()) throw new IllegalStateException("adb: " + trim(lastResult));
+        var out = run(20, "-s", config.path("device").asText(), "shell", "am", "broadcast", "-a", "dev.tethium.mobile.RING", "-n", "'dev.tethium.mobile/.PhoneRing$Receiver'", "--ei", "seconds", Integer.toString(seconds));
+        if (!out.contains("Broadcast completed")) throw new IllegalStateException(trim(out));
+    }
     /** Background push that never throws; the store remains available when it fails. */
     public void installLater(Path apk, String packageName, long versionCode) {
         if (!configured()) return;

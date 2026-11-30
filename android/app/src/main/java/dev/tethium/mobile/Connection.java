@@ -21,10 +21,10 @@ import java.util.function.BooleanSupplier;
 final class Connection {
     private static final String TAG="TethiumLink";
     static final int PROTOCOL=1;
-    static final int HELLO=1,WELCOME=2,PAIR=3,PAIRED=4,BYE=5,REQUEST=6,RESPONSE=7,WATCH=8,STATE=9,CONVERSATION=10,LIVE=11,PING=12,PONG=13,HTTP_REQUEST=14,HTTP_RESPONSE=15,HTTP_CANCEL=16;
+    static final int HELLO=1,WELCOME=2,PAIR=3,PAIRED=4,BYE=5,REQUEST=6,RESPONSE=7,WATCH=8,STATE=9,CONVERSATION=10,LIVE=11,PING=12,PONG=13,HTTP_REQUEST=14,HTTP_RESPONSE=15,HTTP_CANCEL=16,RING=17;
     static final int MAX_FRAME=32<<20;
     static final class ApiException extends IOException { final int status; ApiException(int status,String text){super(text);this.status=status;} }
-    interface Listener { void state(JSONObject delta,boolean full); void conversation(JSONObject frame); void live(JSONObject frame); void online(boolean online,String error); default void welcome(JSONObject frame){} }
+    interface Listener { void state(JSONObject delta,boolean full); void conversation(JSONObject frame); void live(JSONObject frame); void online(boolean online,String error); default void ring(JSONObject frame){} default void welcome(JSONObject frame){} }
     static final class Frame { final int kind; final JSONObject body; Frame(int kind,JSONObject body){this.kind=kind;this.body=body;} }
     final String address,token; final int httpPort;
     private final String host; private final int port; private final Network network;private final BooleanSupplier home;
@@ -109,6 +109,7 @@ final class Connection {
                     case CONVERSATION:if(l!=null)l.conversation(f.body);break;
                     case LIVE:if(l!=null)l.live(f.body);break;
                     case PING:send(PONG,json());break;
+                    case RING:if(l!=null)l.ring(f.body);break;
                     default:break;
                 }
             }
