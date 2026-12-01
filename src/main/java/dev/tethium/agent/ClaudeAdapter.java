@@ -63,6 +63,7 @@ public final class ClaudeAdapter implements AgentAdapter {
             Json.MAPPER.writeValue(configFile.toFile(), config);
             command.addAll(List.of("--mcp-config", configFile.toString(), "--allowedTools", "mcp__tethium__*"));
             environment.put("TETHIUM_MCP_TOKEN", request.toolsToken());
+            environment.put("TETHIUM_TOOLS_URL", request.toolsUrl().toString()); environment.put("TETHIUM_TOOLS_AUTH", request.toolsToken());
         }
         var text = new StringBuilder();
         String turn = UUID.randomUUID().toString();

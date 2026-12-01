@@ -38,12 +38,16 @@ public final class CodexAdapter implements AgentAdapter {
     private JsonProcess openProcess(Request request) throws Exception {
         var command = new ArrayList<>(executable);
         command.addAll(List.of("app-server", "--listen", "stdio://"));
+        // Images come only from the GPT Image API through tethium-image; Codex's own generator is switched off for every run.
+        command.addAll(List.of("-c", "features.image_generation=false"));
         var environment = new HashMap<String, String>();
         if (request.toolsUrl() != null) {
             command.addAll(List.of("-c", "mcp_servers.tethium.url=" + request.toolsUrl(),
                     "-c", "mcp_servers.tethium.bearer_token_env_var=TETHIUM_MCP_TOKEN",
                     "-c", "mcp_servers.tethium.enabled=true", "-c", "mcp_servers.tethium.required=true"));
             environment.put("TETHIUM_MCP_TOKEN", request.toolsToken());
+            // Codex strips *TOKEN* variables from its shells; tethium-image needs these two there.
+            environment.put("TETHIUM_TOOLS_URL", request.toolsUrl().toString()); environment.put("TETHIUM_TOOLS_AUTH", request.toolsToken());
         }
         return new JsonProcess(command, request.directory(), environment);
     }

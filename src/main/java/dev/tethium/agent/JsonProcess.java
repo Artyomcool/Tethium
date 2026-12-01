@@ -27,6 +27,7 @@ public final class JsonProcess implements AutoCloseable {
         environment.forEach((key, value) -> { if (value == null) builder.environment().remove(key); else builder.environment().put(key, value); });
         String local=System.getenv("LOCALAPPDATA");
         if(local!=null){Path bin=Path.of(local,"Tethium","tools","gh","bin");if(java.nio.file.Files.isRegularFile(bin.resolve("gh.exe"))){String key=builder.environment().keySet().stream().filter(k->k.equalsIgnoreCase("PATH")).findFirst().orElse("PATH");builder.environment().put(key,bin+java.io.File.pathSeparator+builder.environment().getOrDefault(key,""));}}
+        if(local!=null){Path tools=Path.of(local,"Tethium","tools","bin");if(java.nio.file.Files.isRegularFile(tools.resolve("tethium-image.cmd"))){String key=builder.environment().keySet().stream().filter(k->k.equalsIgnoreCase("PATH")).findFirst().orElse("PATH");builder.environment().put(key,tools+java.io.File.pathSeparator+builder.environment().getOrDefault(key,""));}}
         process = builder.start();
         stdin = process.outputWriter(StandardCharsets.UTF_8);
         Thread.ofVirtual().name("agent-stderr").start(() -> {

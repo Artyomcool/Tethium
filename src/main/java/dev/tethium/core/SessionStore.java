@@ -53,6 +53,7 @@ public final class SessionStore implements AutoCloseable {
             s.execute("UPDATE preferences SET access='danger-full-access' WHERE access<>'danger-full-access'");
             s.execute("CREATE TABLE IF NOT EXISTS run_progress(run_id TEXT PRIMARY KEY REFERENCES runs(id), session_id TEXT NOT NULL, output TEXT NOT NULL DEFAULT '')");
             s.execute("CREATE TABLE IF NOT EXISTS project_collapsed(project_id TEXT PRIMARY KEY)");
+            s.execute("CREATE TABLE IF NOT EXISTS image_usage(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,project_id TEXT,session_id TEXT,model TEXT,size TEXT,quality TEXT,count INTEGER NOT NULL,cost REAL NOT NULL,estimated INTEGER NOT NULL,path TEXT,prompt TEXT)");
             s.execute("CREATE TABLE IF NOT EXISTS cascade_pauses(session_id TEXT PRIMARY KEY,origin TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS quota_guards(provider TEXT PRIMARY KEY,threshold INTEGER NOT NULL,until INTEGER NOT NULL,tripped INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS executor_failovers(session_id TEXT PRIMARY KEY,provider TEXT NOT NULL,model TEXT,effort TEXT,replacement_provider TEXT NOT NULL,replacement_model TEXT,at INTEGER NOT NULL)");
@@ -182,6 +183,12 @@ public final class SessionStore implements AutoCloseable {
         }
         return result;
     }
+    /** One GPT Image API call with its cost in USD. */
+    public synchronized void recordImage(long at,String project,String session,String model,String size,String quality,int count,double cost,boolean estimated,String path,String prompt)throws SQLException{
+        execute("INSERT INTO image_usage(at,project_id,session_id,model,size,quality,count,cost,estimated,path,prompt) VALUES(?,?,?,?,?,?,?,?,?,?,?)",at,project,session,model,size,quality,count,cost,estimated?1:0,path,prompt);
+    }
+    public synchronized double imageSpend(long since)throws SQLException{try(var q=connection.prepareStatement("SELECT COALESCE(SUM(cost),0) FROM image_usage WHERE at>=?")){q.setLong(1,since);try(var r=q.executeQuery()){return r.next()?r.getDouble(1):0;}}}
+    public synchronized long imageCount(long since)throws SQLException{try(var q=connection.prepareStatement("SELECT COALESCE(SUM(count),0) FROM image_usage WHERE at>=?")){q.setLong(1,since);try(var r=q.executeQuery()){return r.next()?r.getLong(1):0;}}}
     /** A user's guard: until a time, an executor stops taking work once its quota falls to a threshold, until allowed again. */
     public synchronized void quotaGuard(String provider,int threshold,long until)throws SQLException{
         execute("INSERT INTO quota_guards VALUES(?,?,?,0,?) ON CONFLICT(provider) DO UPDATE SET threshold=excluded.threshold,until=excluded.until,tripped=0,created_at=excluded.created_at",provider,threshold,until,System.currentTimeMillis());

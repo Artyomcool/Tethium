@@ -25,7 +25,7 @@ public final class WorkspaceFrame extends JFrame {
     private final JButton archiveToggle = Theme.button("› Неактивные", "Показать деактивированные сессии", this::toggleInactive);
     private final JLabel heading = new JLabel("Выберите сессию"), status = new JLabel(" ");
     private final QuotaPanel quota = new QuotaPanel(this::refreshQuota,this::resetQuota,this::showUsage,this::loginClaude);
-    { quota.guards(this::quotaGuard,this::allowQuota); }
+    { quota.guards(this::quotaGuard,this::allowQuota); quota.images(this::imageSettings); }
     private ChatTranscript transcript;
     private JScrollPane history;
     private VirtualHistory pagedHistory;
@@ -741,6 +741,7 @@ public final class WorkspaceFrame extends JFrame {
     private void apply(JsonNode state, String target) {
         if (disposed) return;
         if(reminderWindow==null)reminderWindow=new ReminderWindow(this,host);reminderWindow.update(state.path("reminders"));
+        lastQuotaImages=state.path("quota").has("images")?state.path("quota").path("images"):null;
         quota.update(state.path("quota"));
         quota.machineUsage(state.path("machineUsage"));
         if(!machineUsage.equals(state.path("machineUsage"))){machineUsage=state.path("machineUsage");active.repaint();inactive.repaint();}
@@ -1091,6 +1092,26 @@ public final class WorkspaceFrame extends JFrame {
         String provider=providers.getSelectedIndex()==0?"CLAUDE":"CODEX";
         if(choice==0)action(()->host.post("/quota/guards",Json.object("provider",provider,"threshold",(Integer)threshold.getValue(),"hours",(Integer)hours.getValue())));
         else if(choice==1)action(()->host.post("/quota/guards/remove",Json.object("provider",provider)));
+    }
+    /** GPT Image API key, optional admin key for billing, monthly limit and default model. Keys stay in the core's data. */
+    private volatile JsonNode lastQuotaImages;
+    private void imageSettings(){
+        var images=lastQuotaImages;
+        var key=new JPasswordField(28);var admin=new JPasswordField(28);
+        var limit=new JSpinner(new SpinnerNumberModel(images==null?20.0:Math.max(0,images.path("limit").asDouble(20)),0.0,100000.0,5.0));
+        var model=new JTextField(images==null?dev.tethium.images.ImageBilling.DEFAULT_MODEL:images.path("model").asText(),28);
+        var form=new JPanel(new GridLayout(0,2,8,6));
+        form.add(new JLabel("Ключ API"+(images!=null&&images.path("configured").asBoolean()?" (задан)":"")+":"));form.add(key);
+        form.add(new JLabel("Admin-ключ для биллинга"+(images!=null&&images.path("adminKey").asBoolean()?" (задан)":"")+":"));form.add(admin);
+        form.add(new JLabel("Лимит в месяц, $:"));form.add(limit);
+        form.add(new JLabel("Модель по умолчанию:"));form.add(model);
+        var text=new JLabel("<html><div style='width:360px'>Пустое поле ключа оставляет сохранённый. Сессии генерируют изображения только командой tethium-image; встроенная генерация Codex выключена. Когда расход за календарный месяц (UTC) дойдёт до лимита, генерация остановится. Admin-ключ нужен, чтобы сверять расход с биллингом OpenAI: учитывается больший из двух.</div></html>");
+        text.setForeground(Theme.MUTED);var content=new JPanel(new BorderLayout(0,10));content.add(form,BorderLayout.NORTH);content.add(text);
+        if(JOptionPane.showConfirmDialog(this,content,"Изображения GPT",JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
+        var body=Json.object("monthlyLimit",((Number)limit.getValue()).doubleValue(),"model",model.getText().strip());
+        if(key.getPassword().length>0)((com.fasterxml.jackson.databind.node.ObjectNode)body).put("apiKey",new String(key.getPassword()));
+        if(admin.getPassword().length>0)((com.fasterxml.jackson.databind.node.ObjectNode)body).put("adminKey",new String(admin.getPassword()));
+        action(()->host.post("/images/config",body));
     }
     private void allowQuota(String provider){
         String name=provider.equals("CLAUDE")?"Claude":"Codex";

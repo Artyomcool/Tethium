@@ -21,6 +21,9 @@ final class QuotaPanel extends JPanel {
     private String signature = "";
     private final Runnable resetAction,claudeAuthAction;
     private Runnable guardAction=()->{};
+    private Runnable imagesAction=null;
+    /** GPT Image API: a line with the month's spend against the limit; a click opens the key and limit settings. */
+    void images(Runnable settings){imagesAction=settings;}
     private java.util.function.Consumer<String> allowAction=p->{};
     /** The quota guard: a header button to set one, and a line per active guard; a tripped one offers to allow the executor. */
     void guards(Runnable setup,java.util.function.Consumer<String> allow){guardAction=setup;allowAction=allow;guardButton.setVisible(true);}
@@ -74,6 +77,7 @@ final class QuotaPanel extends JPanel {
         if (refreshing && isDisplayable()) animation.start(); else { animation.stop(); angle = 0; }
         int row = 0; boolean stale = stale(),authRequired=state.path("authRequired").path("claude").asBoolean(),authShown=false;
         for(var guard:state.path("guards"))addGuard(row++,guard);
+        if(imagesAction!=null&&state.has("images"))addImages(row++,state.path("images"));
         var count = state.path("resetCredits").path("availableCount");
         for (var bucket : state.path("buckets")) {
             String id = bucket.path("id").asText(); boolean codex = id.equals("codex");
@@ -120,6 +124,25 @@ final class QuotaPanel extends JPanel {
         title.setToolTipText(tooltip); timestamp.setToolTipText(tooltip); notice.setToolTipText(tooltip); setToolTipText(tooltip); revalidate(); repaint();
     }
     private static final DateTimeFormatter UNTIL=DateTimeFormatter.ofPattern("dd.MM HH:mm");
+    private void addImages(int row,JsonNode images){
+        boolean configured=images.path("configured").asBoolean();double limit=images.path("limit").asDouble(),spent=images.path("spent").asDouble();
+        String text;java.awt.Color color=Theme.MUTED;
+        if(!configured||limit<=0){text="Изображения GPT: не настроены · задать ключ и лимит";color=Theme.RED;}
+        else{
+            text=String.format(java.util.Locale.ROOT,"Изображения GPT: $%.2f из $%.0f за месяц · %d шт.",spent,limit,images.path("images").asLong());
+            if(spent>=limit)color=Theme.RED;else if(spent>=limit*0.8)color=new java.awt.Color(0xC08000);
+        }
+        var line=new JLabel(text);line.setName("quota.images");line.setFont(line.getFont().deriveFont(11f));line.setForeground(color);
+        var tip=new StringBuilder("<html>GPT Image API — единственный способ генерации изображений для сессий.<br>");
+        tip.append(String.format(java.util.Locale.ROOT,"Учёт Tethium: $%.2f",images.path("local").asDouble()));
+        if(!images.path("billing").isNull()&&images.has("billing"))tip.append(String.format(java.util.Locale.ROOT,"<br>Биллинг OpenAI: $%.2f",images.path("billing").asDouble()));
+        else if(images.path("adminKey").asBoolean())tip.append("<br>Биллинг OpenAI: ").append(images.path("billingError").asText("ещё не прочитан"));
+        else tip.append("<br>Биллинг OpenAI не подключён: нужен admin-ключ");
+        tip.append("<br>Модель: ").append(images.path("model").asText()).append("<br>Нажмите, чтобы изменить ключ или лимит</html>");
+        line.setToolTipText(tip.toString());line.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        line.addMouseListener(new java.awt.event.MouseAdapter(){public void mouseClicked(java.awt.event.MouseEvent e){imagesAction.run();}});
+        var c=cell(0,row,1);c.gridwidth=3;windows.add(line,c);
+    }
     private void addGuard(int row,JsonNode guard){
         String provider=guard.path("provider").asText(),name=provider.equals("CLAUDE")?"Claude":"Codex";
         boolean tripped=guard.path("tripped").asBoolean();int threshold=guard.path("threshold").asInt();

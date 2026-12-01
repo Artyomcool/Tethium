@@ -28,6 +28,7 @@ public final class HostService implements AutoCloseable {
     private final dev.tethium.files.FileManager fileManager;
     private AwakeGuard awake;
     private MediaStorage mediaStorage;
+    private dev.tethium.images.ImageBilling images;
     private final ScheduledExecutorService quotaMonitor=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
     private final ScheduledExecutorService scheduleMonitor=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("session-schedules-",0).factory());
     private long quotaObserved;
@@ -100,6 +101,7 @@ public final class HostService implements AutoCloseable {
         reminders=new Reminders(store,this::bump);
         resources=new ResourceController(store,data,detachedEnabled);
         media=new MediaCapture(store,data,this::bump);
+        images=new dev.tethium.images.ImageBilling(data,store);quotaMonitor.scheduleWithFixedDelay(()->{if(images.billingDue()){images.syncBilling();bump();}},5,60,TimeUnit.SECONDS);installImageCommand();
         mediaStorage=new MediaStorage(data);quotaMonitor.scheduleWithFixedDelay(()->{long was=mediaStorage.bytes();mediaStorage.measure();if(was!=mediaStorage.bytes())bump();},0,10,TimeUnit.MINUTES);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", this::handle); server.setExecutor(workers); server.start();
@@ -303,6 +305,7 @@ public final class HostService implements AutoCloseable {
         }
         if(path.equals("/claude/auth/login")){if(claudeLogin==null)throw new IllegalStateException("Claude CLI не подключён");return claudeLogin.start();}
         if (path.equals("/quota/refresh")) { quota.refresh(); return quotaState(); }
+        if(path.equals("/images/config")){var result=images.configure(body==null?Json.object():body);quotaMonitor.execute(()->{images.syncBilling();bump();});bump();return result;}
         if(path.equals("/quota/guards")){
             var provider=AgentAdapter.Provider.of(body.path("provider").asText(null));
             int threshold=Math.clamp(body.path("threshold").asInt(10),0,99),hours=Math.clamp(body.path("hours").asInt(12),1,24*14);
@@ -542,6 +545,18 @@ public final class HostService implements AutoCloseable {
      * only diagnostics. Journals of finished runs go after six hours, except failed Claude runs the quota recovery may still read.
      * Without this they piled up to 20 GB in a few days.
      */
+    /** tethium-image for every executor: a cmd for PowerShell/cmd and a shell script for bash, both running this core's build. */
+    private void installImageCommand(){
+        String local=System.getenv("LOCALAPPDATA");if(local==null||Boolean.getBoolean("tethium.probe"))return;
+        try{
+            Path bin=Files.createDirectories(Path.of(local,"Tethium","tools","bin"));
+            String classpath=String.join(File.pathSeparator,Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator))).map(p->Path.of(p).toAbsolutePath().toString().replace('\\','/')).toList());
+            String java=AppPaths.javaExecutable(false).replace('\\','/');
+            Files.writeString(bin.resolve("tethium-image.args"),"-cp \""+classpath+"\"\n",StandardCharsets.UTF_8);
+            Files.writeString(bin.resolve("tethium-image.cmd"),"@\""+java+"\" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 @\""+bin.resolve("tethium-image.args").toString().replace('\\','/')+"\" dev.tethium.images.ImageCli %*\r\n",StandardCharsets.UTF_8);
+            Files.writeString(bin.resolve("tethium-image"),"#!/bin/sh\nexec \""+java+"\" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 @\""+bin.resolve("tethium-image.args").toString().replace('\\','/')+"\" dev.tethium.images.ImageCli \"$@\"\n",StandardCharsets.UTF_8);
+        }catch(Exception e){System.err.println("tethium-image: "+e);}
+    }
     private void pruneWorkerJournals(){
         if(closed)return;
         try{
@@ -835,7 +850,7 @@ public final class HostService implements AutoCloseable {
     private JsonNode quotaWithGuards()throws Exception{
         var value=(com.fasterxml.jackson.databind.node.ObjectNode)quotaState().deepCopy();
         var guards=Json.MAPPER.createArrayNode();for(var guard:store.quotaGuards())if(guard.path("until").asLong()>System.currentTimeMillis())guards.add(guard);
-        value.set("guards",guards);return value;
+        value.set("guards",guards);if(images!=null)value.set("images",images.state());return value;
     }
     private synchronized void returnFromFailover(JsonNode snapshot)throws Exception{
         for(var failover:store.failovers()){
@@ -982,6 +997,14 @@ public final class HostService implements AutoCloseable {
                         }
                     }
                     case "artifact_publish" -> response = publish(caller, args);
+                    // Hidden from the tool list: only the tethium-image command calls these, through the session's tool channel.
+                    case "image_state" -> response = images.state();
+                    case "image_reserve" -> {
+                        Path out=Path.of(args.path("path").asText()).toAbsolutePath().normalize();Path root=projectRoot(source.projectId());
+                        if(!out.startsWith(root)&&!out.startsWith(source.directory().toAbsolutePath().normalize()))throw new IllegalArgumentException("Сохраняйте изображения внутри проекта: "+root);
+                        response = images.reserve(caller, args);
+                    }
+                    case "image_record" -> { response = images.record(source.projectId(), caller, args); bump(); }
                     case "app_publish" -> { var published=dev.tethium.mobile.ApkPublisher.publish(projectRoot(source.projectId()),source.directory().resolve(args.path("path").asText()),args.path("title").asText()); response=published; if(mobile!=null) mobile.pushAppLater(published.path("packageName").asText(),published.path("versionCode").asLong()); }
                     case "phone_service_publish" -> response=dev.tethium.mobile.MobileGateway.publishService(projectRoot(source.projectId()),args.path("name").asText(),Integer.parseInt(args.path("port").asText().strip()),args.path("package").asText());
                     case "process_track" -> {resources.checkOwner(args.path("pid").asLong(),caller);response=store.claimProcess(caller,args.path("pid").asLong());}
