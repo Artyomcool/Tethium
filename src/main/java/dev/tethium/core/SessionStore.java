@@ -1129,10 +1129,13 @@ public final class SessionStore implements AutoCloseable {
      */
     public synchronized void compactEvents()throws SQLException{
         try(var q=connection.createStatement();var r=q.executeQuery("SELECT 1 FROM media_migrations WHERE name='events-v1'")){if(!r.next())return;}
+        // One pass is enough: events stored since never carry image data. Scanning the whole table took 40 s at 1.6 GB on every start.
+        try(var q=connection.createStatement();var r=q.executeQuery("SELECT 1 FROM media_migrations WHERE name='events-compact-v1'")){if(r.next())return;}
         execute("UPDATE events SET payload=json_remove(payload,'$.params.item.result') WHERE type='item/completed' AND instr(payload,'imageGeneration')>0 AND json_valid(payload) AND json_extract(payload,'$.params.item.type')='imageGeneration' AND json_type(payload,'$.params.item.result') IS NOT NULL");
         long pages,free;
         try(var q=connection.createStatement()){try(var r=q.executeQuery("PRAGMA page_count")){r.next();pages=r.getLong(1);}try(var r=q.executeQuery("PRAGMA freelist_count")){r.next();free=r.getLong(1);}}
         if(free*4>pages)try(var q=connection.createStatement()){q.execute("VACUUM");}
+        execute("INSERT OR IGNORE INTO media_migrations VALUES('events-compact-v1')");
     }
     public synchronized void seedMediaJobs()throws SQLException{
         try(var q=connection.createStatement();var r=q.executeQuery("SELECT 1 FROM media_migrations WHERE name='events-v1'")){if(r.next())return;}

@@ -68,7 +68,7 @@ function Host($app,$data,$label,$probe=$false) {
     if (Test-Path -LiteralPath $file) { $oldPid=(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json).pid }
     $arguments=@('--enable-native-access=ALL-UNNAMED',('-Dtethium.data='+$data),'-Dtethium.standby=true',('-Dtethium.probe='+$probe.ToString().ToLower()),'-cp',(Join-Path (Split-Path $app) 'app/*'),'dev.tethium.host.HostMain')
     $process=Launch (Join-Path (Split-Path $app) 'runtime/bin/javaw.exe') $arguments $label
-    $deadline=[DateTime]::Now.AddSeconds(30)
+    $deadline=[DateTime]::Now.AddSeconds(90)
     while ([DateTime]::Now -lt $deadline) {
         if ($process.HasExited) { throw ('Host exited: '+$label) }
         if (Test-Path -LiteralPath $file) {
@@ -80,7 +80,7 @@ function Host($app,$data,$label,$probe=$false) {
     throw ('Host readiness timeout: '+$label)
 }
 function ClientReady($descriptorFile,$visible=$false) {
-    $deadline=[DateTime]::Now.AddSeconds(30)
+    $deadline=[DateTime]::Now.AddSeconds(90)
     while ([DateTime]::Now -lt $deadline) {
         $errorFile=[IO.Path]::ChangeExtension($descriptorFile,'error.json')
         if (Test-Path -LiteralPath $errorFile) { $failure=Get-Content -Raw -LiteralPath $errorFile | ConvertFrom-Json; throw ('Candidate startup failed: '+$failure.error) }
@@ -251,7 +251,7 @@ try {
     $health=Api $replacement '/health'
     if (-not $health.draining -or $health.hostBuild -ne $candidateHealth.hostBuild) { throw 'Replacement core readiness check failed' }
     $state=Api $replacement '/state'
-    $deadline=[DateTime]::Now.AddSeconds(30)
+    $deadline=[DateTime]::Now.AddSeconds(90)
     do { $view=Api $newClient '/state'; if ($view.ready -and $view.hostPid -eq $replacement.pid) { break }; Start-Sleep -Milliseconds 300 } while ([DateTime]::Now -lt $deadline)
     if ($view.hostPid -ne $replacement.pid -or -not $view.ready) { throw 'Window did not reconnect to the replacement core' }
     if ($legacy) { $null=Bridge 'restore' (Join-Path $DataPath 'tethium.db') $ledger }

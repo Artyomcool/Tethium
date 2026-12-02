@@ -545,7 +545,7 @@ public final class HostService implements AutoCloseable {
      * only diagnostics. Journals of finished runs go after six hours, except failed Claude runs the quota recovery may still read.
      * Without this they piled up to 20 GB in a few days.
      */
-    /** tethium-image for every executor: a cmd for PowerShell/cmd and a shell script for bash, both running this core's build. */
+    /** Session commands for every executor: a cmd for PowerShell/cmd and a shell script for bash, both running this core's build. */
     private void installImageCommand(){
         String local=System.getenv("LOCALAPPDATA");if(local==null||Boolean.getBoolean("tethium.probe"))return;
         try{
@@ -553,9 +553,17 @@ public final class HostService implements AutoCloseable {
             String classpath=String.join(File.pathSeparator,Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator))).map(p->Path.of(p).toAbsolutePath().toString().replace('\\','/')).toList());
             String java=AppPaths.javaExecutable(false).replace('\\','/');
             Files.writeString(bin.resolve("tethium-image.args"),"-cp \""+classpath+"\"\n",StandardCharsets.UTF_8);
-            Files.writeString(bin.resolve("tethium-image.cmd"),"@\""+java+"\" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 @\""+bin.resolve("tethium-image.args").toString().replace('\\','/')+"\" dev.tethium.images.ImageCli %*\r\n",StandardCharsets.UTF_8);
-            Files.writeString(bin.resolve("tethium-image"),"#!/bin/sh\nexec \""+java+"\" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 @\""+bin.resolve("tethium-image.args").toString().replace('\\','/')+"\" dev.tethium.images.ImageCli \"$@\"\n",StandardCharsets.UTF_8);
-        }catch(Exception e){System.err.println("tethium-image: "+e);}
+            command(bin,"tethium-image",java,"","dev.tethium.images.ImageCli");
+            // Quick start matters more than throughput for a reader called many times: C1 only, serial GC, an own CDS archive.
+            command(bin,"tethium-read",java,"-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=\""+bin.resolve("tethium-read.jsa").toString().replace('\\','/')+"\" -Xlog:cds=off -Xlog:cds+dynamic=off ","dev.tethium.cli.ReadCli");
+        }catch(Exception e){System.err.println("session commands: "+e);}
+    }
+    private static void command(Path bin,String name,String java,String options,String main)throws IOException{
+        String args=bin.resolve("tethium-image.args").toString().replace('\\','/');
+        String line="\""+java+"\" "+options+"-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 @\""+args+"\" "+main;
+        // A session's JAVA_TOOL_OPTIONS would print "Picked up ..." into every command's output.
+        Files.writeString(bin.resolve(name+".cmd"),"@setlocal\r\n@set JAVA_TOOL_OPTIONS=\r\n@"+line+" %*\r\n",StandardCharsets.UTF_8);
+        Files.writeString(bin.resolve(name),"#!/bin/sh\nunset JAVA_TOOL_OPTIONS\nexec "+line+" \"$@\"\n",StandardCharsets.UTF_8);
     }
     private void pruneWorkerJournals(){
         if(closed)return;
