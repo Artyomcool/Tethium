@@ -103,6 +103,15 @@ public final class CodexAdapter implements AgentAdapter {
                 try { process.call("turn/interrupt", Json.object("threadId", threadId, "turnId", turnId), Duration.ofSeconds(5)); }
                 catch (Exception ignored) { process.stop(); }
             });
+            // "Now" from the user goes into this very turn; a turn that has already ended rejects it by its id.
+            cancellation.onSteer(message -> {
+                try {
+                    var input = Json.MAPPER.createArrayNode().add(Json.object("type", "text", "text", message.text(), "text_elements", List.of()));
+                    for (var image : message.images()) input.add(Json.object("type", "localImage", "path", image.toAbsolutePath().toString()));
+                    process.call("turn/steer", Json.object("threadId", threadId, "expectedTurnId", turnId, "input", input), Duration.ofSeconds(15));
+                    return true;
+                } catch (Exception rejected) { return false; }
+            });
             long deadline = System.nanoTime() + request.timeout().toNanos();
             long cancelDeadline = Long.MAX_VALUE;
             var text = new StringBuilder();

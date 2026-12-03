@@ -41,7 +41,7 @@ public final class WorkspaceFrame extends JFrame {
     private final JButton send = Theme.button("Отправить", "Enter — отправить; если есть очередь — дополнить последнее сообщение", this::send);
     private final JButton sendOptions = Theme.button("", "Способы отправки · Alt+Enter — отдельное сообщение", this::sendMenu);
     private final JButton stop = Theme.button("Стоп", "Остановить текущий запуск; сохранить очередь на паузе", this::stop);
-    private final JButton interrupt = Theme.button("Сейчас", "Прервать работу и выполнить это сообщение сейчас · Ctrl+Enter. Очередь продолжится; ручная пауза сохранится", this::interrupt);
+    private final JButton interrupt = Theme.button("Сейчас", "Срочно доставить сообщение · Ctrl+Enter. Идущая работа получит его сразу и продолжится; автоматика не выключается. Остановить — кнопкой «Стоп»", this::interrupt);
     private final AttachmentStrip imageStrip = new AttachmentStrip(this::openArtifact,this::removeImage);
     private final JButton results = Theme.button("Результаты", "Изображения и HTML от агента", () -> {if(this.previewOpen)closePreview();else showPreview(true);});
     private final JPanel requests = new JPanel();

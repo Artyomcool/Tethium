@@ -28,10 +28,10 @@ public final class WorkerMain {
                 journal.state("pid", Long.toString(process.pid()));
                 journal.state("processStart", process.info().startInstant().orElseThrow().toString());
                 journal.state("claimed", "true");
-                var cancellation = new Cancellation();
+                var cancellation = new Cancellation(); var steered = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
                 try (var resources=dev.tethium.resources.SessionResources.enter(spec.path("resources")); var monitor = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory())) {
                     monitor.scheduleWithFixedDelay(() -> {
-                        try { if ("true".equals(journal.state("cancel"))) cancellation.cancel(); }
+                        try { if ("true".equals(journal.state("cancel"))) cancellation.cancel(); steer(journal, cancellation, steered); }
                         catch (Exception e) { System.err.println("Worker control: " + e); }
                     }, 0, 100, TimeUnit.MILLISECONDS);
                     var catalog = new ArrayList<Object>(); spec.path("tools").forEach(catalog::add);
@@ -53,6 +53,19 @@ public final class WorkerMain {
                     monitor.shutdownNow();
                 }
             }
+        }
+    }
+    /** The host's "now" messages for this run: each is handed to the executor once and answered delivered or failed. */
+    private static void steer(WorkerJournal journal, Cancellation cancellation, java.util.Set<String> steered) throws Exception {
+        String pending = journal.state("steer"); if (pending == null) return;
+        for (var item : Json.parse(pending)) {
+            String id = item.path("id").asText(); if (!steered.add(id)) continue;
+            var images = new ArrayList<Path>(); item.path("images").forEach(p -> images.add(Path.of(p.asText())));
+            var message = new Cancellation.Steer(item.path("text").asText(), images);
+            Thread.ofVirtual().start(() -> {
+                boolean delivered = cancellation.steer(message);
+                try { journal.state("steer:" + id, delivered ? "delivered" : "failed"); } catch (Exception e) { System.err.println("Worker steer: " + e); }
+            });
         }
     }
     private static JsonNode exchange(WorkerJournal journal, String kind, JsonNode params, Cancellation cancel) throws Exception {

@@ -35,7 +35,7 @@ public final class ClaudeAdapter implements AgentAdapter {
         events.accept(new Event("connecting", "Claude", Json.object()));
         boolean fullAccess = "danger-full-access".equals(request.access());
         var command = new ArrayList<>(executable);
-        command.addAll(List.of("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        command.addAll(List.of("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages",
                 "--permission-prompt-tool", "stdio", "--permission-mode", fullAccess ? "bypassPermissions" : "default", "--no-chrome",
                 "--append-system-prompt", DEVELOPER_INSTRUCTIONS + CLAUDE_INSTRUCTIONS));
         String conversation = request.conversationId();
@@ -71,7 +71,18 @@ public final class ClaudeAdapter implements AgentAdapter {
         try (var process = new JsonProcess(command, request.directory(), environment)) {
             cancellation.onCancel(process::stop);
             if (cancellation.isCancelled()) return new Result(request.conversationId(), Status.CANCELLED, "");
-            process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(request))));
+            process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(request.prompt(), request.images()))));
+            // "Now" from the user: Claude Code takes a message sent mid-turn at its next tool boundary and echoes it back
+            // (--replay-user-messages). Until every such message is echoed, a result does not end the run.
+            var steered = new ArrayList<String>(); boolean[] closing = {false};
+            cancellation.onSteer(message -> {
+                synchronized (steered) {
+                    if (closing[0] || !process.isAlive()) return false;
+                    try { steered.add(message.text()); process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(message.text(), message.images())))); return true; }
+                    catch (Exception failed) { steered.remove(message.text()); return false; }
+                }
+            });
+            long resultWaitSince = 0;
             cancellation.onCancel(() -> {
                 try { process.send(Json.object("type", "control_request", "request_id", UUID.randomUUID().toString(), "request", Json.object("subtype", "interrupt"))); }
                 catch (Exception ignored) { process.stop(); }
@@ -84,9 +95,12 @@ public final class ClaudeAdapter implements AgentAdapter {
             while (System.nanoTime() < deadline) {
                 if (cancellation.isCancelled() && cancelDeadline == Long.MAX_VALUE) cancelDeadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
                 if (System.nanoTime() > cancelDeadline) return new Result(conversation, Status.CANCELLED, text.toString());
+                // A result arrived while a mid-turn message was still unread; it gets its own turn, but never wait for ever.
+                if (resultWaitSince != 0 && System.nanoTime() - resultWaitSince > Duration.ofSeconds(60).toNanos()) { synchronized (steered) { closing[0] = true; } events.accept(new Event("finished", "completed", Json.object())); return new Result(conversation, Status.COMPLETED, text.toString()); }
                 var message = process.next(Duration.ofMillis(250));
                 if (message == null) continue;
                 String type = Json.text(message, "type");
+                if (!type.equals("result") && !type.equals("user") && !type.equals("system")) resultWaitSince = 0;
                 switch (type) {
                     case "system" -> {
                         String subtype = Json.text(message, "subtype");
@@ -131,6 +145,7 @@ public final class ClaudeAdapter implements AgentAdapter {
                         }
                     }
                     case "user" -> {
+                        if (message.path("isReplay").asBoolean()) for (var block : message.path("message").path("content")) if (block.path("type").asText().equals("text")) synchronized (steered) { steered.remove(block.path("text").asText()); }
                         for (var block : message.path("message").path("content")) if (block.path("type").asText().equals("tool_result")) {
                             var item = started.remove(block.path("tool_use_id").asText());
                             if (item != null) { item = item.deepCopy(); item.put("status", block.path("is_error").asBoolean() ? "failed" : "completed"); events.accept(item("item/completed", item)); }
@@ -151,6 +166,8 @@ public final class ClaudeAdapter implements AgentAdapter {
                             if (text.isEmpty()) { String diagnostic = process.diagnostic().strip(); text.append(diagnostic.isEmpty() ? "Claude завершил ход с ошибкой (" + message.path("subtype").asText() + ")." : diagnostic); }
                         }
                         if (cancellation.isCancelled()) { events.accept(new Event("finished", "interrupted", message)); return new Result(conversation, Status.CANCELLED, text.toString()); }
+                        boolean unread; synchronized (steered) { unread = success && !steered.isEmpty(); if (!unread) closing[0] = true; }
+                        if (unread) { resultWaitSince = System.nanoTime(); if (!text.isEmpty() && !text.toString().endsWith("\n\n")) { text.append("\n\n"); events.accept(new Event("text", "\n\n", message)); } continue; }
                         events.accept(new Event("finished", success ? "completed" : "failed", message));
                         return new Result(conversation, success ? Status.COMPLETED : Status.FAILED, text.toString());
                     }
@@ -170,10 +187,10 @@ public final class ClaudeAdapter implements AgentAdapter {
         }
     }
 
-    private static JsonNode content(Request request) throws Exception {
+    private static JsonNode content(String prompt, List<Path> images) throws Exception {
         var blocks = Json.MAPPER.createArrayNode();
-        blocks.add(Json.object("type", "text", "text", request.prompt()));
-        for (var image : request.images()) {
+        blocks.add(Json.object("type", "text", "text", prompt));
+        for (var image : images) {
             String name = image.getFileName().toString().toLowerCase(Locale.ROOT);
             String media = name.endsWith(".png") ? "image/png" : name.endsWith(".jpg") || name.endsWith(".jpeg") ? "image/jpeg" : name.endsWith(".gif") ? "image/gif" : name.endsWith(".webp") ? "image/webp" : null;
             if (media == null || !Files.isRegularFile(image)) { blocks.add(Json.object("type", "text", "text", "Attached file: " + image.toAbsolutePath())); continue; }

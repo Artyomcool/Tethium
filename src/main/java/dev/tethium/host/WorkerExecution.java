@@ -109,5 +109,17 @@ final class WorkerExecution implements AutoCloseable {
         return pid==null||start==null?null:new CpuSampler.Root(Long.parseLong(pid),java.time.Instant.parse(start).toEpochMilli(),new CpuSampler.Owner(run.sessionId(),project));
     }
     void cancel()throws Exception{journal.state("cancel","true");}
+    /** Hands a "now" message to the worker's executor and waits for its answer; an older worker that never answers counts as failed. */
+    boolean steer(Cancellation.Steer message)throws Exception{
+        String id=UUID.randomUUID().toString();
+        synchronized(this){
+            String current=journal.state("steer");var list=current==null?Json.MAPPER.createArrayNode():(com.fasterxml.jackson.databind.node.ArrayNode)Json.parse(current);
+            list.add(Json.object("id",id,"text",message.text(),"images",message.images().stream().map(Path::toString).toList()));
+            journal.state("steer",list.toString());
+        }
+        long deadline=System.nanoTime()+25_000_000_000L;
+        while(System.nanoTime()<deadline){String answer=journal.state("steer:"+id);if(answer!=null)return answer.equals("delivered");Thread.sleep(100);}
+        return false;
+    }
     @Override public void close()throws Exception{journal.close();}
 }

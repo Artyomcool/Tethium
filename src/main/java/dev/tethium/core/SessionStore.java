@@ -1017,6 +1017,7 @@ public final class SessionStore implements AutoCloseable {
                 if(!sessionId.equals(r.getString(1)) || !kind.equals(r.getString(2))) throw new IllegalArgumentException("Идентификатор другой операции"); return parseStored(r.getString(3)); }
         }
     }
+    public synchronized void rememberInterrupt(String sessionId,String requestId,JsonNode result)throws SQLException{if(operationResult(sessionId,requestId,"interrupt")==null)rememberOperation(sessionId,requestId,"interrupt",result);}
     private void rememberOperation(String sessionId,String requestId,String kind,JsonNode result) throws SQLException {
         execute("INSERT INTO queue_operations(request_id,session_id,kind,result) VALUES(?,?,?,?)",requestId,sessionId,kind,result.toString());
     }

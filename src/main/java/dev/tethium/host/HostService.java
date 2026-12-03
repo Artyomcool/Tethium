@@ -415,10 +415,21 @@ public final class HostService implements AutoCloseable {
             }
             case "interrupt" -> {
                 String requestId=body.path("requestId").asText(); var previous=store.operationResult(id,requestId,"interrupt"); if(previous!=null)return previous;
-                store.discardAutonomousQueue(id);
-                var affected=interruptionScope(id,body.path("scope").asText());
-                var result=body.path("queueHead").asBoolean()?store.interruptQueueHead(id,affected,requestId):store.priorityCorrection(id,affected,ImageAttachments.append(body.path("prompt").asText(),body.path("images")),requestId,!body.path("preserveDesktopDraft").asBoolean());
-                for(String target:affected){store.periodicSchedule(target,"pause",0,"",System.currentTimeMillis());store.autonomy(target,"pause","","","Приоритетная правка пользователя");usage.waiting(target,false);stopRunning(target);}
+                // "Now" delivers a message urgently; it never stops work or switches automation off. Stop is the Stop button.
+                boolean head=body.path("queueHead").asBoolean();boolean keepDraft=body.path("preserveDesktopDraft").asBoolean();
+                var queue=store.queued(id);if(head&&queue.isEmpty())throw new IllegalStateException("Очередь уже пуста");
+                String prompt=head?queue.getFirst().prompt():ImageAttachments.append(body.path("prompt").asText(),body.path("images"));
+                var run=running.get(id);
+                if(run!=null&&!run.stopping&&!run.cancellation.isCancelled()&&run.cancellation.steer(new Cancellation.Steer(prompt,ImageAttachments.paths(prompt)))){
+                    // Taken into the turn in progress: it is the user's message in the history from now on.
+                    if(head)store.removeQueued(id,queue.getFirst().id());
+                    store.appendInput(id,prompt);
+                    if(!head&&!keepDraft){store.draft(id,"");store.draftImages(id,Json.MAPPER.createArrayNode());}
+                    var result=Json.object("delivered","running");store.rememberInterrupt(id,requestId,result);bump();return result;
+                }
+                // Nothing running could take it: it goes first in this session's queue, now if idle, else right after the current turn.
+                var affected=List.of(id);
+                var result=head?store.interruptQueueHead(id,affected,requestId):store.priorityCorrection(id,affected,prompt,requestId,!keepDraft);
                 schedule(id); return result;
             }
             case "queue-pause" -> {store.clearCascade(id);store.pauseQueue(id,true);}
@@ -769,6 +780,7 @@ public final class HostService implements AutoCloseable {
         try{
             while(!closed){
                 try{
+                    if(run.worker==null)run.cancellation.onSteer(message->{var worker=run.worker;try{return worker!=null&&worker.steer(message);}catch(Exception e){return false;}});
                     if(run.worker==null)run.worker=new WorkerExecution(data,store,run.workerRun,this,new WorkerExecution.Listener(){
                         public void event(AgentAdapter.Event event){observe(id,run,event);}
                         public Object tool(JsonNode params)throws Exception{return SessionToolsServer.dispatch(store,id,tools(id,run),params);}

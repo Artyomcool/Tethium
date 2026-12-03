@@ -61,7 +61,8 @@ class AutonomyTest {
             c.post("/sessions/"+id+"/run",Json.object("prompt","Queued work","separate",true));
             c.post("/sessions/"+id+"/queue-pause",Json.object());
             c.post("/sessions/"+id+"/interrupt",Json.object("requestId","autonomy-correction","prompt","Continue autonomously"));
-            var correction=a.next();assertTrue(correction.prompt().endsWith("Continue autonomously"));
+            // "Now" does not stop the turn in progress: the correction runs as soon as it ends.
+            a.finish.release();var correction=a.next();assertTrue(correction.prompt().endsWith("Continue autonomously"));
             assertTrue(c.get("/state").path("sessions").get(0).path("queuePaused").asBoolean());
             var goal=tool(correction,Json.object("action","start","goal","Finish the requested work"));
             assertEquals("active",goal.path("state").asText());
