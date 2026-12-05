@@ -93,6 +93,9 @@ public final class SessionStore implements AutoCloseable {
             s.execute("CREATE TABLE IF NOT EXISTS worker_replies(run_id TEXT NOT NULL REFERENCES worker_runs(run_id), sequence INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(run_id,sequence))");
             s.execute("CREATE TABLE IF NOT EXISTS project_files(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),path TEXT NOT NULL,title TEXT NOT NULL,UNIQUE(project_id,path))");
             s.execute("CREATE INDEX IF NOT EXISTS messages_session_sequence ON messages(session_id,sequence)");
+            // Every state snapshot asks each session for its queue and last run: without these, 49 sessions took 4 s.
+            s.execute("CREATE INDEX IF NOT EXISTS jobs_session_status ON jobs(session_id,status)");
+            s.execute("CREATE INDEX IF NOT EXISTS runs_session ON runs(session_id)");
             s.execute("CREATE TABLE IF NOT EXISTS project_visibility(project_id TEXT PRIMARY KEY REFERENCES projects(id),active INTEGER NOT NULL DEFAULT 1)");
             s.execute("CREATE TABLE IF NOT EXISTS session_trash(session_id TEXT PRIMARY KEY REFERENCES sessions(id),deleted_at INTEGER NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS session_files(session_id TEXT PRIMARY KEY REFERENCES sessions(id),path TEXT NOT NULL)");

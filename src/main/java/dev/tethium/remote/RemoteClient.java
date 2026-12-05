@@ -47,7 +47,7 @@ public final class RemoteClient extends HostClient {
     public java.awt.image.BufferedImage readImage(Path path,String sessionId)throws Exception{
         // Fetch the original without replacing the proxy used by the currently open preview.
         var body=Json.object("session",sessionId,"file",path.toString());
-        var state=connection.json("/state?session="+URLEncoder.encode(sessionId,java.nio.charset.StandardCharsets.UTF_8),null);
+        var state=connection.json("/state?session="+URLEncoder.encode(sessionId,java.nio.charset.StandardCharsets.UTF_8)+"&history=window",null);
         for(var artifact:state.path("conversation").path("artifacts"))if(artifact.path("path").asText().equals(path.toString()))body.put("artifact",artifact.path("id").asText());
         var info=connection.json("/preview",body);var request=connection.open(info.path("path").asText());
         try{if(request.getResponseCode()!=200)throw new IOException("Не удалось получить изображение");try(var in=request.getInputStream()){return javax.imageio.ImageIO.read(in);}}finally{request.disconnect();}

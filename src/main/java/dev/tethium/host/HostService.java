@@ -981,6 +981,8 @@ public final class HostService implements AutoCloseable {
                 var list=new ArrayList<>(Backlog.tools());list.addAll(Reminders.tools());list.addAll(List.of(Autonomy.tool(),SessionSchedule.tool(),tool("process_track","Attribute CPU of an existing or detached background process and its descendants to this session. Register long-lived helper services you start or reuse that were launched outside this session. PID reuse is guarded by start time.","pid"),tool("session_spawn", "Create and start a child session in this project; it inherits your executor, model and settings. Returns its id immediately. Result is delivered to the parent history. Do not create worktrees automatically.", "title", "prompt"),
                         tool("session_delegate", "Queue work for an active session in the same project. Returns immediately; result is delivered to your history.", "session_id", "prompt"),
                         tool("session_message", "Send an informational message to another session in this project without starting a run.", "session_id", "text"),
+                        tool("session_pause", "Pause another session of this project: its current run finishes, then no new runs start (queue, autonomy, schedule, delegations) until session_resume. Use for winding down lanes.", "session_id"),
+                        tool("session_resume", "Resume a session you paused with session_pause. A pause the user set cannot be lifted this way.", "session_id"),
                         tool("artifact_publish", "Publish HTML, Markdown, images, or a runnable build (JAR, EXE, or ZIP containing it). Remote clients can download builds and launch them on their computer. Paths are relative to your working directory or absolute.", "path", "title"),
                         tool("app_publish", "Publish a signed standalone APK from this project to the user's local Android app store. Reads package/version from the APK, verifies signing, freezes the build and updates .tethium-apps.json. Phones can install or update it in Apps. Keep the signing key and increase versionCode for automatic updates; same-version builds can be reinstalled manually. Does not install anything on a device. Path relative to the session directory or absolute; title can be empty to use the APK label.", "path", "title"),
                         tool("phone_service_publish", "Make a local service of this project reachable from its Android app through Tethium, with no port, firewall rule or typed address of its own. Writes .tethium/service.json and returns the client source for the app; Tethium on the phone handles pairing, address and tokens. Fields: name (lowercase letters, digits, hyphen), port (the service listens on 127.0.0.1), package (the Android package name).", "name", "port", "package"),
@@ -1063,6 +1065,29 @@ public final class HostService implements AutoCloseable {
                         String origin = store.projects().stream().filter(p -> p.id().equals(source.projectId())).findFirst().orElseThrow().title();
                         response = Json.object("job_id", store.enqueue(target, caller, "Задача из проекта «" + origin + "», сессия «" + source.title() + "». Результат вернётся туда автоматически.\n\n" + args.path("prompt").asText()));
                         schedule(target);
+                    }
+                    case "session_pause", "session_resume" -> {
+                        String target = args.path("session_id").asText();
+                        if (!store.get(target).projectId().equals(source.projectId())) throw new IllegalArgumentException("Сессия другого проекта");
+                        if (target.equals(caller)) throw new IllegalArgumentException("Используйте другую сессию");
+                        synchronized (HostService.this) {
+                            if (name.equals("session_pause")) {
+                                // Recorded as this session's pause, so only it can lift it and a user's own pause stays theirs.
+                                if (!store.queuePaused(target)) {
+                                    store.cascadePaused(target, caller); store.pauseQueue(target, true);
+                                    store.periodicSchedule(target, "pause", 0, "", System.currentTimeMillis());
+                                    var a = store.autonomy(target); if (a.path("state").asText().equals("active") || a.path("state").asText().equals("waiting")) store.autonomy(target, "pause", "", "", "Пауза от «" + source.title() + "»");
+                                    store.appendSessionUpdate(target, sessionUpdateKey(caller, owner), "От «" + source.title() + "»:\nСессия поставлена на паузу: текущий запуск доработает, новые не начнутся до снятия паузы.", "pause");
+                                }
+                                response = Json.object("paused", true, "running", running.containsKey(target));
+                            } else {
+                                if (!store.cascadedFrom(caller).contains(target)) throw new IllegalStateException(store.queuePaused(target) ? "Эту паузу поставили не вы (пользователь или другая сессия); снять её может только тот, кто поставил" : "Сессия не на паузе");
+                                resumeQueue(target);
+                                store.appendSessionUpdate(target, sessionUpdateKey(caller, owner), "От «" + source.title() + "»:\nПауза снята.", "resume");
+                                response = Json.object("paused", false);
+                            }
+                        }
+                        bump();
                     }
                     case "session_delegate", "session_message" -> {
                         String target = args.path("session_id").asText();
