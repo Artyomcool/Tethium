@@ -1082,7 +1082,14 @@ public final class HostService implements AutoCloseable {
                                 response = Json.object("paused", true, "running", running.containsKey(target));
                             } else {
                                 if (!store.cascadedFrom(caller).contains(target)) throw new IllegalStateException(store.queuePaused(target) ? "Эту паузу поставили не вы (пользователь или другая сессия); снять её может только тот, кто поставил" : "Сессия не на паузе");
-                                resumeQueue(target);
+                                // A worker's tool call runs inside the store's write transaction. The usage ledger has its own connection
+                                // to the same file, so touching it here waits on our own lock until SQLITE_BUSY: only store writes here,
+                                // the ledger and the start of the queue right after the transaction.
+                                store.clearCascade(target);
+                                var a=store.autonomy(target);if(a.path("state").asText().equals("paused"))store.autonomy(target,"resume",a.path("goalId").asText(),"","");
+                                if(store.periodicSchedule(target).path("state").asText().equals("paused"))store.periodicSchedule(target,"resume",0,"",System.currentTimeMillis());
+                                store.pauseQueue(target,false);
+                                quotaMonitor.execute(()->{try{usage.waiting(target,false);schedule(target);}catch(Exception e){System.err.println("session_resume: "+e.getMessage());}});
                                 store.appendSessionUpdate(target, sessionUpdateKey(caller, owner), "От «" + source.title() + "»:\nПауза снята.", "resume");
                                 response = Json.object("paused", false);
                             }
