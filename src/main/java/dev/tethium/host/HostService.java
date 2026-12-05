@@ -567,6 +567,7 @@ public final class HostService implements AutoCloseable {
             command(bin,"tethium-image",java,"","dev.tethium.images.ImageCli");
             // Quick start matters more than throughput for a reader called many times: C1 only, serial GC, an own CDS archive.
             command(bin,"tethium-read",java,"-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=\""+bin.resolve("tethium-read.jsa").toString().replace('\\','/')+"\" -Xlog:cds=off -Xlog:cds+dynamic=off ","dev.tethium.cli.ReadCli");
+            command(bin,"tethium-quota",java,"-XX:TieredStopAtLevel=1 -XX:+UseSerialGC ","dev.tethium.cli.QuotaCli");
         }catch(Exception e){System.err.println("session commands: "+e);}
     }
     private static void command(Path bin,String name,String java,String options,String main)throws IOException{
@@ -1019,6 +1020,7 @@ public final class HostService implements AutoCloseable {
                     case "artifact_publish" -> response = publish(caller, args);
                     // Hidden from the tool list: only the tethium-image command calls these, through the session's tool channel.
                     case "image_state" -> response = images.state();
+                    case "quota_state" -> response = quotaWithGuards();
                     case "image_reserve" -> {
                         Path out=Path.of(args.path("path").asText()).toAbsolutePath().normalize();Path root=projectRoot(source.projectId());
                         if(!out.startsWith(root)&&!out.startsWith(source.directory().toAbsolutePath().normalize()))throw new IllegalArgumentException("Сохраняйте изображения внутри проекта: "+root);

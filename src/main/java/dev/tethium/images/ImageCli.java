@@ -103,7 +103,7 @@ public final class ImageCli {
     }
     private static String one(Map<String, List<String>> args, String key) { var v = args.get(key); return v == null || v.isEmpty() ? null : v.get(v.size() - 1); }
     /** A hidden Tethium call through the session's tool channel; the result is the tool's JSON text. */
-    static JsonNode tool(String url, String auth, String name, JsonNode arguments) throws Exception {
+    public static JsonNode tool(String url, String auth, String name, JsonNode arguments) throws Exception {
         var body = Json.object("jsonrpc", "2.0", "id", 1, "method", "tools/call", "params", Json.object("name", name, "arguments", arguments));
         var response = HTTP.send(HttpRequest.newBuilder(URI.create(url)).header("Authorization", "Bearer " + auth).header("Content-Type", "application/json").timeout(Duration.ofMinutes(2))
                 .POST(HttpRequest.BodyPublishers.ofString(Json.MAPPER.writeValueAsString(body))).build(), HttpResponse.BodyHandlers.ofString());
