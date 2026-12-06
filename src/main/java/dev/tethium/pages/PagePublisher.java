@@ -50,6 +50,8 @@ public final class PagePublisher implements AutoCloseable {
         if (registry.path("version").asInt() < 2) { registry.removeAll(); registry.put("version", 2); }
         if (!registry.has("pages")) registry.set("pages", Json.MAPPER.createArrayNode());
         if (!registry.has("keys")) registry.set("keys", Json.MAPPER.createArrayNode());
+        if (!registry.has("tags")) registry.set("tags", Json.MAPPER.createArrayNode());
+        for (var k : registry.path("keys")) { var o = (ObjectNode) k; if (!o.has("name")) o.put("name", o.path("label").asText("ключ " + o.path("id").asText())); if (!o.has("tags")) o.set("tags", Json.MAPPER.createArrayNode()); o.remove("label"); }
         String url = "", key = "";
         Path relay = data.resolve("mobile").resolve("relay.json");
         if (Files.isRegularFile(relay)) { var n = Json.MAPPER.readTree(relay.toFile()); url = n.path("url").asText().replaceFirst("/+$", ""); key = n.path("admission").asText(); }
@@ -108,7 +110,7 @@ public final class PagePublisher implements AutoCloseable {
     private JsonNode describe(JsonNode p) {
         String id = p.path("slug").asText() + "/" + p.path("name").asText();
         var keys = Json.MAPPER.createArrayNode();
-        for (var k : registry.path("keys")) if (allows(k, p.path("slug").asText(), p.path("name").asText())) keys.add(k.path("label").asText());
+        for (var k : registry.path("keys")) if (allows(k, p.path("slug").asText(), p.path("name").asText())) keys.add(k.path("name").asText());
         return Json.object("name", p.path("name").asText(), "id", id, "url", origin() + "/p/" + id + "/", "source", p.has("port") ? "http://127.0.0.1:" + p.path("port").asInt() : p.path("path").asText(), "keys", keys);
     }
     private synchronized JsonNode page(String slug, String name) {
@@ -116,42 +118,100 @@ public final class PagePublisher implements AutoCloseable {
         return null;
     }
 
-    // ---- keys ----
-    /** Grants: "project/page", "project/*" or "*". */
-    private static List<String> grants(JsonNode body) {
+    // ---- keys and tags ----
+    // A key has a human name, an optional comment, tags and grants of its own; a tag has a name, an optional comment and
+    // grants. What a key opens is its own grants plus those of its tags, so changing a tag changes every key that has it.
+    /** Grants: "project/page", "project/*" or "*"; a list or a comma/space separated string. */
+    private static List<String> grants(JsonNode source) {
         var out = new ArrayList<String>();
-        var source = body.path("grants");
         if (source.isTextual()) for (String g : source.asText().split("[,\\s]+")) { if (!g.isBlank()) out.add(g.strip()); }
         else for (var g : source) if (!g.asText().isBlank()) out.add(g.asText().strip());
         for (String g : out) if (!g.matches("\\*|\\*/\\*|[a-z0-9][a-z0-9-]{0,60}/(\\*|[a-z0-9][a-z0-9-]{0,40})")) throw new IllegalArgumentException("Право: проект/страница, проект/* или * — не " + g);
-        if (out.isEmpty()) throw new IllegalArgumentException("Укажите права ключа (grants)");
         return out;
     }
-    public synchronized JsonNode issueKey(JsonNode body) throws IOException {
-        String label = body.path("label").asText("").strip(); if (label.isEmpty()) throw new IllegalArgumentException("Укажите название ключа (label)");
-        String key = "tpk_" + random(32), id = random(8);
-        ((ArrayNode) registry.path("keys")).add(Json.object("id", id, "label", label, "hash", hash(key), "grants", grants(body), "createdAt", System.currentTimeMillis(), "lastUsedAt", 0));
-        save();
-        return Json.object("id", id, "label", label, "key", key, "grants", grants(body), "note", "Ключ показывается один раз: в Tethium хранится только его хэш.");
+    private static List<String> names(JsonNode source) {
+        var out = new ArrayList<String>();
+        if (source.isTextual()) for (String t : source.asText().split(",")) { if (!t.isBlank()) out.add(t.strip()); }
+        else for (var t : source) if (!t.asText().isBlank()) out.add(t.asText().strip());
+        return out;
     }
+    private static String humanName(JsonNode body, String what) {
+        String name = body.path("name").asText(body.path("label").asText("")).strip();
+        if (name.isEmpty() || name.length() > 80) throw new IllegalArgumentException("Укажите название " + what + " (до 80 знаков)");
+        return name;
+    }
+    private JsonNode tag(String name) { for (var t : registry.path("tags")) if (t.path("name").asText().equalsIgnoreCase(name)) return t; return null; }
+    private JsonNode keyByName(String name) { for (var k : registry.path("keys")) if (k.path("name").asText().equalsIgnoreCase(name)) return k; return null; }
+    private JsonNode key(JsonNode body) {
+        String id = body.path("id").asText(""), name = body.path("name").asText(body.path("key").asText("")).strip();
+        for (var k : registry.path("keys")) if (k.path("id").asText().equals(id) || !name.isEmpty() && k.path("name").asText().equalsIgnoreCase(name)) return k;
+        throw new IllegalArgumentException("Нет ключа " + (id.isEmpty() ? name : id));
+    }
+    private void checkTags(List<String> tags) { for (String t : tags) if (tag(t) == null) throw new IllegalArgumentException("Нет тега «" + t + "»: сначала создайте его"); }
+
+    public synchronized JsonNode issueKey(JsonNode body) throws IOException {
+        String name = humanName(body, "ключа"); if (keyByName(name) != null) throw new IllegalArgumentException("Ключ «" + name + "» уже есть");
+        var tags = names(body.path("tags")); checkTags(tags); var own = grants(body.path("grants"));
+        String key = "tpk_" + random(32), id = random(8);
+        var entry = Json.object("id", id, "name", name, "comment", body.path("comment").asText("").strip(), "tags", tags, "grants", own, "hash", hash(key), "createdAt", System.currentTimeMillis(), "lastUsedAt", 0);
+        ((ArrayNode) registry.path("keys")).add(entry); save();
+        var view = (ObjectNode) keyView(entry); view.put("key", key); view.put("note", "Ключ показывается один раз: в Tethium хранится только его хэш.");
+        return view;
+    }
+    /** Changes what is given: name (rename via newName), comment, tags, grants. */
     public synchronized JsonNode updateKey(JsonNode body) throws IOException {
-        var k = key(body.path("id").asText()); ((ObjectNode) k).set("grants", Json.MAPPER.valueToTree(grants(body)));
-        if (body.hasNonNull("label") && !body.path("label").asText().isBlank()) ((ObjectNode) k).put("label", body.path("label").asText().strip());
+        var k = (ObjectNode) key(body);
+        if (body.hasNonNull("newName")) { String n = body.path("newName").asText().strip(); var other = keyByName(n); if (n.isEmpty() || other != null && other != k) throw new IllegalArgumentException("Название занято или пустое"); k.put("name", n); }
+        if (body.has("comment")) k.put("comment", body.path("comment").asText("").strip());
+        if (body.has("tags")) { var tags = names(body.path("tags")); checkTags(tags); k.set("tags", Json.MAPPER.valueToTree(tags)); }
+        if (body.has("grants")) k.set("grants", Json.MAPPER.valueToTree(grants(body.path("grants"))));
         save(); return keyView(k);
     }
-    public synchronized JsonNode revokeKey(String id) throws IOException {
-        var keys = (ArrayNode) registry.path("keys");
-        for (int i = 0; i < keys.size(); i++) if (keys.get(i).path("id").asText().equals(id)) { var label = keys.get(i).path("label").asText(); keys.remove(i); save(); return Json.object("revoked", id, "label", label); }
-        throw new IllegalArgumentException("Нет ключа " + id);
+    public synchronized JsonNode revokeKey(JsonNode body) throws IOException {
+        var k = key(body); var keys = (ArrayNode) registry.path("keys");
+        for (int i = 0; i < keys.size(); i++) if (keys.get(i) == k) { keys.remove(i); save(); return Json.object("revoked", k.path("name").asText()); }
+        throw new IllegalArgumentException("Нет ключа");
+    }
+    /** Creates or changes a tag: name, comment, grants. */
+    public synchronized JsonNode setTag(JsonNode body) throws IOException {
+        String name = humanName(body, "тега"); var t = (ObjectNode) tag(name);
+        if (t == null) { t = Json.object("name", name, "comment", "", "grants", Json.MAPPER.createArrayNode(), "createdAt", System.currentTimeMillis()); ((ArrayNode) registry.path("tags")).add(t); }
+        if (body.has("comment")) t.put("comment", body.path("comment").asText("").strip());
+        if (body.has("grants")) t.set("grants", Json.MAPPER.valueToTree(grants(body.path("grants"))));
+        if (body.hasNonNull("newName")) { String n = body.path("newName").asText().strip(); var other = tag(n); if (n.isEmpty() || other != null && other != t) throw new IllegalArgumentException("Название занято или пустое");
+            for (var k : registry.path("keys")) { var tags = (ArrayNode) k.path("tags"); for (int i = 0; i < tags.size(); i++) if (tags.get(i).asText().equalsIgnoreCase(t.path("name").asText())) tags.set(i, n); }
+            t.put("name", n); }
+        save(); return tagView(t);
+    }
+    public synchronized JsonNode deleteTag(JsonNode body) throws IOException {
+        var t = tag(humanName(body, "тега")); if (t == null) throw new IllegalArgumentException("Нет такого тега");
+        var users = new ArrayList<String>(); for (var k : registry.path("keys")) for (var x : k.path("tags")) if (x.asText().equalsIgnoreCase(t.path("name").asText())) users.add(k.path("name").asText());
+        if (!users.isEmpty() && !body.path("force").asBoolean()) throw new IllegalStateException("Тег есть у ключей: " + String.join(", ", users) + ". Снимите его с них или удалите с force=true");
+        for (var k : registry.path("keys")) { var tags = (ArrayNode) k.path("tags"); for (int i = tags.size() - 1; i >= 0; i--) if (tags.get(i).asText().equalsIgnoreCase(t.path("name").asText())) tags.remove(i); }
+        var all = (ArrayNode) registry.path("tags"); for (int i = 0; i < all.size(); i++) if (all.get(i) == t) { all.remove(i); break; }
+        save(); return Json.object("deleted", t.path("name").asText(), "removedFrom", users);
     }
     public synchronized JsonNode keys() {
-        var out = Json.MAPPER.createArrayNode(); for (var k : registry.path("keys")) out.add(keyView(k));
-        return Json.object("keys", out, "pages", list(null).path("pages"));
+        var keys = Json.MAPPER.createArrayNode(); for (var k : registry.path("keys")) keys.add(keyView(k));
+        var tags = Json.MAPPER.createArrayNode(); for (var t : registry.path("tags")) tags.add(tagView(t));
+        return Json.object("keys", keys, "tags", tags, "pages", list(null).path("pages"));
     }
-    private JsonNode key(String id) { for (var k : registry.path("keys")) if (k.path("id").asText().equals(id)) return k; throw new IllegalArgumentException("Нет ключа " + id); }
-    private static JsonNode keyView(JsonNode k) { return Json.object("id", k.path("id").asText(), "label", k.path("label").asText(), "grants", k.path("grants"), "createdAt", k.path("createdAt").asLong(), "lastUsedAt", k.path("lastUsedAt").asLong()); }
-    private static boolean allows(JsonNode key, String slug, String name) {
-        for (var g : key.path("grants")) { String s = g.asText(); if (s.equals("*") || s.equals("*/*") || s.equals(slug + "/*") || s.equals(slug + "/" + name)) return true; }
+    private JsonNode keyView(JsonNode k) {
+        return Json.object("id", k.path("id").asText(), "name", k.path("name").asText(k.path("label").asText()), "comment", k.path("comment").asText(""), "tags", k.path("tags"),
+                "grants", k.path("grants"), "access", effective(k), "createdAt", k.path("createdAt").asLong(), "lastUsedAt", k.path("lastUsedAt").asLong());
+    }
+    private JsonNode tagView(JsonNode t) {
+        var keys = Json.MAPPER.createArrayNode(); for (var k : registry.path("keys")) for (var x : k.path("tags")) if (x.asText().equalsIgnoreCase(t.path("name").asText())) keys.add(k.path("name").asText());
+        return Json.object("name", t.path("name").asText(), "comment", t.path("comment").asText(""), "grants", t.path("grants"), "keys", keys);
+    }
+    /** The key's own grants and those of its tags. */
+    private List<String> effective(JsonNode key) {
+        var out = new LinkedHashSet<String>(); for (var g : key.path("grants")) out.add(g.asText());
+        for (var name : key.path("tags")) { var t = tag(name.asText()); if (t != null) for (var g : t.path("grants")) out.add(g.asText()); }
+        return List.copyOf(out);
+    }
+    private boolean allows(JsonNode key, String slug, String name) {
+        for (String s : effective(key)) if (s.equals("*") || s.equals("*/*") || s.equals(slug + "/*") || s.equals(slug + "/" + name)) return true;
         return false;
     }
     /** The key's record when the presented key is known, else null. */
@@ -306,7 +366,7 @@ public final class PagePublisher implements AutoCloseable {
             if (headers.containsKey("x-tethium-key")) presented = headers.get("x-tethium-key");
             var key = keyFor(presented);
             if (key == null) { text(id, 401, "text/html", loginPage(target, "Для этой страницы нужен ключ доступа."), Map.of()); return; }
-            if (!allows(key, slug, name)) { text(id, 403, "text/html", loginPage(target, "У ключа «" + key.path("label").asText() + "» нет доступа к " + slug + "/" + name + "."), Map.of()); return; }
+            if (!allows(key, slug, name)) { text(id, 403, "text/html", loginPage(target, "У ключа «" + key.path("name").asText() + "» нет доступа к " + slug + "/" + name + "."), Map.of()); return; }
             String prefix = "/p/" + slug + "/" + name;
             if (page.has("port")) {
                 var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + page.path("port").asInt() + rest + q)).timeout(Duration.ofSeconds(55))
@@ -317,7 +377,8 @@ public final class PagePublisher implements AutoCloseable {
                     if (k.equals("cookie")) { v = withoutOurCookie(v); if (v.isEmpty()) continue; }
                     try { builder.header(k, v); } catch (IllegalArgumentException restricted) { }
                 }
-                builder.header("X-Forwarded-Prefix", prefix).header("X-Forwarded-Proto", "https").header("X-Tethium-Key-Label", key.path("label").asText());
+                builder.header("X-Forwarded-Prefix", prefix).header("X-Forwarded-Proto", "https").header("X-Tethium-Key-Name", URLEncoder.encode(key.path("name").asText(), StandardCharsets.UTF_8))
+                        .header("X-Tethium-Key-Tags", URLEncoder.encode(String.join(",", names(key.path("tags"))), StandardCharsets.UTF_8));
                 HttpResponse<InputStream> response;
                 try { response = local.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream()); }
                 catch (java.net.ConnectException e) { text(id, 502, "text/plain", "Локальный сервер страницы не запущен (порт " + page.path("port").asInt() + ")", Map.of()); return; }

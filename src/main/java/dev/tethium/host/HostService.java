@@ -309,10 +309,11 @@ public final class HostService implements AutoCloseable {
         if(path.equals("/claude/auth/login")){if(claudeLogin==null)throw new IllegalStateException("Claude CLI не подключён");return claudeLogin.start();}
         if (path.equals("/quota/refresh")) { quota.refresh(); return quotaState(); }
         // Page keys are the user's: only this local API issues, changes or revokes them, sessions cannot.
-        if(path.startsWith("/pages/keys")){
+        if(path.startsWith("/pages/keys")||path.startsWith("/pages/tags")){
             if(pages==null)throw new IllegalStateException("Публикация страниц недоступна в этом ядре");
             var b=body==null?Json.object():body;
-            return switch(path){case "/pages/keys"->pages.keys();case "/pages/keys/issue"->pages.issueKey(b);case "/pages/keys/update"->pages.updateKey(b);case "/pages/keys/revoke"->pages.revokeKey(b.path("id").asText());default->throw new IllegalArgumentException("Unknown pages action");};
+            return switch(path){case "/pages/keys"->pages.keys();case "/pages/keys/issue"->pages.issueKey(b);case "/pages/keys/update"->pages.updateKey(b);case "/pages/keys/revoke"->pages.revokeKey(b);
+                case "/pages/tags/set"->pages.setTag(b);case "/pages/tags/delete"->pages.deleteTag(b);default->throw new IllegalArgumentException("Unknown pages action");};
         }
         if(path.equals("/images/config")){var result=images.configure(body==null?Json.object():body);quotaMonitor.execute(()->{images.syncBilling();bump();});bump();return result;}
         if(path.equals("/quota/guards")){
