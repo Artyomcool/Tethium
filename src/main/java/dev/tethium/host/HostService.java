@@ -568,6 +568,7 @@ public final class HostService implements AutoCloseable {
             // Quick start matters more than throughput for a reader called many times: C1 only, serial GC, an own CDS archive.
             command(bin,"tethium-read",java,"-XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=\""+bin.resolve("tethium-read.jsa").toString().replace('\\','/')+"\" -Xlog:cds=off -Xlog:cds+dynamic=off ","dev.tethium.cli.ReadCli");
             command(bin,"tethium-quota",java,"-XX:TieredStopAtLevel=1 -XX:+UseSerialGC ","dev.tethium.cli.QuotaCli");
+            command(bin,"tethium-replace",java,"-XX:TieredStopAtLevel=1 -XX:+UseSerialGC ","dev.tethium.cli.ReplaceCli");
         }catch(Exception e){System.err.println("session commands: "+e);}
     }
     private static void command(Path bin,String name,String java,String options,String main)throws IOException{

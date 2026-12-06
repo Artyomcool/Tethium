@@ -83,15 +83,18 @@ public final class ReadCli {
         }
         return list;
     }
-    private static List<Path> glob(String pattern) throws IOException {
+    static List<Path> glob(String pattern) throws IOException {
         String normalized = pattern.replace('\\', '/');
         int slash = 0; for (int i = 0; i < normalized.length(); i++) { char c = normalized.charAt(i); if (c == '*' || c == '?' || c == '{') break; if (c == '/') slash = i + 1; }
         final int cut = slash;
         Path base = Path.of(cut == 0 ? "." : normalized.substring(0, cut));
-        var matcher = FileSystems.getDefault().getPathMatcher("glob:" + normalized.substring(cut));
+        // "**/" means zero or more directories, as in git and shells; Java's glob needs at least one, so also try without it.
+        String rest = normalized.substring(cut);
+        var matchers = new ArrayList<PathMatcher>(List.of(FileSystems.getDefault().getPathMatcher("glob:" + rest)));
+        if (rest.contains("**/")) matchers.add(FileSystems.getDefault().getPathMatcher("glob:" + rest.replace("**/", "")));
         if (!Files.isDirectory(base)) return List.of();
         try (Stream<Path> walk = Files.walk(base)) {
-            return walk.filter(Files::isRegularFile).filter(p -> matcher.matches(base.relativize(p)))
+            return walk.filter(Files::isRegularFile).filter(p -> { var r = base.relativize(p); for (var m : matchers) if (m.matches(r)) return true; return false; })
                     .filter(p -> { for (var part : base.relativize(p)) if (part.toString().equals(".git") || part.toString().equals("node_modules")) return false; return true; })
                     .map(p -> cut == 0 ? base.relativize(p) : p).sorted().toList();
         }
