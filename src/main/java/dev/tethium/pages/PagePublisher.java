@@ -52,18 +52,22 @@ public final class PagePublisher implements AutoCloseable {
         if (!registry.has("keys")) registry.set("keys", Json.MAPPER.createArrayNode());
         if (!registry.has("tags")) registry.set("tags", Json.MAPPER.createArrayNode());
         for (var k : registry.path("keys")) { var o = (ObjectNode) k; if (!o.has("name")) o.put("name", o.path("label").asText("ключ " + o.path("id").asText())); if (!o.has("tags")) o.set("tags", Json.MAPPER.createArrayNode()); o.remove("label"); }
-        String url = "", key = "", pagesUrl = "";
-        Path relay = data.resolve("mobile").resolve("relay.json");
-        if (Files.isRegularFile(relay)) { var n = Json.MAPPER.readTree(relay.toFile()); url = n.path("url").asText().replaceFirst("/+$", ""); key = n.path("admission").asText(); pagesUrl = n.path("pagesUrl").asText().replaceFirst("/+$", ""); }
+        String url = "", key = "";
+        relayFile = data.resolve("mobile").resolve("relay.json");
+        if (Files.isRegularFile(relayFile)) { var n = Json.MAPPER.readTree(relayFile.toFile()); url = n.path("url").asText().replaceFirst("/+$", ""); key = n.path("admission").asText(); }
         wss = url; admission = key;
-        // The worker also answers on a custom domain (relay.json pagesUrl); links use it, the socket stays on the relay address.
-        origin = pagesUrl.startsWith("https://") ? pagesUrl : url.replaceFirst("^wss://", "https://");
         ensureRunning();
     }
     private static String random(int n) { var s = new StringBuilder(); for (int i = 0; i < n; i++) s.append(ALNUM.charAt(RANDOM.nextInt(ALNUM.length()))); return s.toString(); }
     private boolean enabled() { return wss.startsWith("wss://") && !admission.isBlank(); }
-    private final String origin;
-    private String origin() { return origin; }
+    private final Path relayFile;
+    /** The worker also answers on a custom domain (relay.json pagesUrl, read each time so it can change live); links use it,
+     *  while the pages socket stays on the relay address. */
+    private String origin() {
+        try { String pagesUrl = Json.MAPPER.readTree(relayFile.toFile()).path("pagesUrl").asText().replaceFirst("/+$", ""); if (pagesUrl.startsWith("https://")) return pagesUrl; }
+        catch (Exception ignored) { }
+        return wss.replaceFirst("^wss://", "https://");
+    }
     /** A project's part of the address: its folder name, lowercased, other characters as hyphens. */
     public static String slug(Path projectRoot) {
         String s = projectRoot.getFileName().toString().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");

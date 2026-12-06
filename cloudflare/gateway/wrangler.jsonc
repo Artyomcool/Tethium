@@ -5,7 +5,7 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   // Published pages are linked on this domain; the phone relay stays on workers.dev.
-  "routes": [{ "pattern": "pages.artyomcool.party", "custom_domain": true }],
+  "routes": [{ "pattern": "go.artyomcool.party", "custom_domain": true }],
   "observability": { "enabled": false },
   "durable_objects": {
     "bindings": [
