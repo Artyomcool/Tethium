@@ -22,7 +22,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Pages that projects publish on the Cloudflare worker: https://worker/p/project/page/... The core keeps one socket to the
+ * Pages that projects publish on the Cloudflare worker: https://domain/project-web-name/page/... The core keeps one socket to the
  * worker's pages room; each browser request arrives over it and is answered from a project folder or a local port, once the
  * request carries a key whose grants cover the page. Keys are issued here; only their hashes are kept.
  */
@@ -31,7 +31,10 @@ public final class PagePublisher implements AutoCloseable {
     private static final String NAME = "[a-z0-9][a-z0-9-]{0,40}", ROOM = "main", COOKIE = "tethium_page_key";
     private static final String ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final Set<String> NOT_FORWARDED = Set.of("host", "connection", "content-length", "expect", "upgrade", "keep-alive", "transfer-encoding", "te", "trailer", "proxy-authorization", "http2-settings");
-    private static final Pattern PATH = Pattern.compile("^/p/([a-z0-9][a-z0-9-]{0,60})/([a-z0-9][a-z0-9-]{0,40})(/[^?]*)?(\\?.*)?$");
+    // /<project>/<page>/...; the older /p/<project>/<page>/... still arrives from old links.
+    private static final Pattern PATH = Pattern.compile("^(?:/p)?/([a-z0-9][a-z0-9-]{0,60})/([a-z0-9][a-z0-9-]{0,40})(/[^?]*)?(\\?.*)?$");
+    private static final Set<String> RESERVED = Set.of("p", "v1", "health");
+    private static final String SLUG = "[a-z0-9][a-z0-9-]{0,60}";
     private static final SecureRandom RANDOM = new SecureRandom();
     private final Path file;
     private final String wss, admission;
@@ -68,11 +71,35 @@ public final class PagePublisher implements AutoCloseable {
         catch (Exception ignored) { }
         return wss.replaceFirst("^wss://", "https://");
     }
-    /** A project's part of the address: its folder name, lowercased, other characters as hyphens. */
+    /** The default web name of a project: its folder name, lowercased, other characters as hyphens. */
     public static String slug(Path projectRoot) {
         String s = projectRoot.getFileName().toString().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
-        return s.isEmpty() ? "project" : s.length() > 60 ? s.substring(0, 60) : s;
+        s = s.isEmpty() ? "project" : s.length() > 60 ? s.substring(0, 60) : s;
+        return RESERVED.contains(s) ? s + "-project" : s;
     }
+    /** The project's web name: a property of its own, set by the user; until then the folder name. */
+    private String webName(String projectId, Path projectRoot) {
+        String set = registry.path("projects").path(projectId).asText("");
+        return set.isEmpty() ? slug(projectRoot) : set;
+    }
+    /** Sets a project's web name; its pages move to the new address and grants naming the old one follow. */
+    public synchronized JsonNode setWebName(String projectId, Path projectRoot, String webName) throws IOException {
+        String name = webName.strip().toLowerCase(Locale.ROOT);
+        if (!name.matches(SLUG) || RESERVED.contains(name)) throw new IllegalArgumentException("Веб-имя проекта: строчные латинские буквы, цифры и дефис; не p, v1, health");
+        String old = webName(projectId, projectRoot);
+        for (var e : registry.path("projects").properties()) if (!e.getKey().equals(projectId) && e.getValue().asText().equals(name)) throw new IllegalStateException("Веб-имя " + name + " уже у другого проекта");
+        for (var p : registry.path("pages")) if (p.path("slug").asText().equals(name) && !p.path("project").asText().equals(projectId)) throw new IllegalStateException("Веб-имя " + name + " уже занято страницами другого проекта");
+        if (!registry.has("projects")) registry.set("projects", Json.object());
+        ((ObjectNode) registry.path("projects")).put(projectId, name);
+        for (var p : registry.path("pages")) if (p.path("project").asText().equals(projectId)) ((ObjectNode) p).put("slug", name);
+        if (!old.equals(name)) for (String kind : List.of("keys", "tags")) for (var holder : registry.path(kind)) {
+            var grants = (ArrayNode) holder.path("grants");
+            for (int i = 0; i < grants.size(); i++) if (grants.get(i).asText().startsWith(old + "/")) grants.set(i, name + grants.get(i).asText().substring(old.length()));
+        }
+        save();
+        return Json.object("project", projectId, "webName", name, "previous", old, "pages", list(projectId).path("pages"));
+    }
+    public synchronized JsonNode webNames() { return registry.path("projects").deepCopy(); }
     private synchronized void save() throws IOException {
         Path tmp = file.resolveSibling("pages.tmp"); Json.MAPPER.writerWithDefaultPrettyPrinter().writeValue(tmp.toFile(), registry);
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -88,9 +115,11 @@ public final class PagePublisher implements AutoCloseable {
         if (!enabled()) throw new IllegalStateException("Cloudflare-шлюз Tethium не настроен (mobile/relay.json)");
         if (!name.matches(NAME)) throw new IllegalArgumentException("Имя страницы: строчные латинские буквы, цифры и дефис");
         if ((path == null || path.isBlank()) == (port <= 0)) throw new IllegalArgumentException("Укажите либо path (папку или файл проекта), либо port (локальный сервер 127.0.0.1)");
-        String slug = slug(projectRoot);
+        String slug = webName(projectId, projectRoot);
         for (var p : registry.path("pages")) if (p.path("slug").asText().equals(slug) && !p.path("project").asText().equals(projectId))
-            throw new IllegalStateException("Адрес /p/" + slug + "/ уже занят другим проектом с таким же именем папки");
+            throw new IllegalStateException("Веб-имя /" + slug + "/ уже занято другим проектом: пользователь может задать этому проекту другое веб-имя");
+        if (!registry.has("projects")) registry.set("projects", Json.object());
+        ((ObjectNode) registry.path("projects")).put(projectId, slug);
         var entry = Json.object("name", name, "project", projectId, "slug", slug, "createdAt", System.currentTimeMillis());
         if (port > 0) { if (port > 65535) throw new IllegalArgumentException("Неверный порт"); entry.put("port", port); }
         else {
@@ -118,7 +147,7 @@ public final class PagePublisher implements AutoCloseable {
         String id = p.path("slug").asText() + "/" + p.path("name").asText();
         var keys = Json.MAPPER.createArrayNode();
         for (var k : registry.path("keys")) if (allows(k, p.path("slug").asText(), p.path("name").asText())) keys.add(k.path("name").asText());
-        return Json.object("name", p.path("name").asText(), "id", id, "url", origin() + "/p/" + id + "/", "source", p.has("port") ? "http://127.0.0.1:" + p.path("port").asInt() : p.path("path").asText(), "keys", keys);
+        return Json.object("name", p.path("name").asText(), "id", id, "url", origin() + "/" + id + "/", "source", p.has("port") ? "http://127.0.0.1:" + p.path("port").asInt() : p.path("path").asText(), "keys", keys);
     }
     private synchronized JsonNode page(String slug, String name) {
         for (var p : registry.path("pages")) if (p.path("slug").asText().equals(slug) && p.path("name").asText().equals(name)) return p;
@@ -280,7 +309,7 @@ public final class PagePublisher implements AutoCloseable {
     private static String loginPage(String next, String message) {
         return "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Доступ по ключу</title>"
                 + "<body style='font:16px system-ui;margin:3em;max-width:30em'><h2>Доступ по ключу</h2><p>" + html(message) + "</p>"
-                + "<form method=post action='/p/_login'><input type=hidden name=next value=\"" + html(next) + "\">"
+                + "<form method=post action='/_login'><input type=hidden name=next value=\"" + html(next) + "\">"
                 + "<input name=key type=password autocomplete=off placeholder='tpk_…' style='font:inherit;width:100%;padding:.5em;box-sizing:border-box' autofocus>"
                 + "<p><button style='font:inherit;padding:.4em 1.2em'>Войти</button></p></form></body></html>";
     }
@@ -339,17 +368,17 @@ public final class PagePublisher implements AutoCloseable {
             if (setCookie != null) h.put("set-cookie", List.of(setCookie));
             head(id, 303, h); body(id, InputStream.nullInputStream());
         }
-        private String setCookie(String key) { return COOKIE + "=" + key + "; Path=/p/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"; }
+        private String setCookie(String key) { return COOKIE + "=" + key + "; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"; }
 
         private void serve(int id, String head, byte[] requestBody) throws Exception {
             var lines = head.split("\n"); var first = lines[0].split(" ", 2);
             String method = first[0], target = first.length > 1 ? first[1] : "/";
             var headers = new LinkedHashMap<String, String>();
             for (int i = 1; i < lines.length; i++) { int at = lines[i].indexOf(':'); if (at > 0) headers.merge(lines[i].substring(0, at).trim().toLowerCase(Locale.ROOT), lines[i].substring(at + 1).trim(), (a, b) -> a + ", " + b); }
-            if (target.startsWith("/p/_login")) {
-                if (!method.equals("POST")) { text(id, 200, "text/html", loginPage(query(target.contains("?") ? target.substring(target.indexOf('?')) : "").getOrDefault("next", "/p/"), "Введите ключ доступа."), Map.of()); return; }
+            if (target.startsWith("/_login") || target.startsWith("/p/_login")) {
+                if (!method.equals("POST")) { text(id, 200, "text/html", loginPage(query(target.contains("?") ? target.substring(target.indexOf('?')) : "").getOrDefault("next", "/"), "Введите ключ доступа."), Map.of()); return; }
                 var form = query(new String(requestBody, StandardCharsets.UTF_8));
-                String next = form.getOrDefault("next", "/p/"); if (!next.startsWith("/p/") || next.startsWith("//")) next = "/p/";
+                String next = form.getOrDefault("next", "/"); if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) next = "/";
                 var key = keyFor(form.get("key"));
                 if (key == null) { text(id, 401, "text/html", loginPage(next, "Ключ не подошёл."), Map.of()); return; }
                 redirect(id, next, setCookie(form.get("key").strip())); return;
@@ -364,7 +393,7 @@ public final class PagePublisher implements AutoCloseable {
             if (params.containsKey("key")) {
                 String presented = params.remove("key"); var key = keyFor(presented);
                 var kept = new StringBuilder(); params.forEach((k, v) -> kept.append(kept.isEmpty() ? "?" : "&").append(URLEncoder.encode(k, StandardCharsets.UTF_8)).append('=').append(URLEncoder.encode(v, StandardCharsets.UTF_8)));
-                String clean = "/p/" + slug + "/" + name + rest + kept;
+                String clean = "/" + slug + "/" + name + rest + kept;
                 if (key == null) { text(id, 401, "text/html", loginPage(clean, "Ключ из ссылки не подошёл."), Map.of()); return; }
                 redirect(id, clean, setCookie(presented.strip())); return;
             }
@@ -374,7 +403,7 @@ public final class PagePublisher implements AutoCloseable {
             var key = keyFor(presented);
             if (key == null) { text(id, 401, "text/html", loginPage(target, "Для этой страницы нужен ключ доступа."), Map.of()); return; }
             if (!allows(key, slug, name)) { text(id, 403, "text/html", loginPage(target, "У ключа «" + key.path("name").asText() + "» нет доступа к " + slug + "/" + name + "."), Map.of()); return; }
-            String prefix = "/p/" + slug + "/" + name;
+            String prefix = "/" + slug + "/" + name;
             if (page.has("port")) {
                 var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + page.path("port").asInt() + rest + q)).timeout(Duration.ofSeconds(55))
                         .method(method, requestBody.length == 0 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(requestBody));

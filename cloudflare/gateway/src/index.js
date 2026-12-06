@@ -15,8 +15,9 @@ function denied(status = 401, message = "denied") {
 
 // Published pages: https://<worker>/p/<project>/<page>/... reaches the laptop that holds the pages socket. Access is
 // checked there, by keys the laptop issues; the worker only carries requests.
-const PAGE = /^\/p\/([a-z0-9][a-z0-9-]{0,60})\/([a-z0-9][a-z0-9-]{0,40})(\/.*)?$/;
-const PAGE_LOGIN = /^\/p\/_login$/;
+// Addresses are /<project>/<page>/...; the older /p/<project>/<page>/... keeps working. "v1", "health" and "p" are reserved.
+const PAGE = /^(?:\/p)?\/((?!v1\/|health\/|p\/)[a-z0-9][a-z0-9-]{0,60})\/([a-z0-9][a-z0-9-]{0,40})(\/.*)?$/;
+const PAGE_LOGIN = /^(?:\/p)?\/_login$/;
 const PAGE_HOST = /^\/v1\/pages\/(main)$/;
 const PAGE_ROOM = "main";
 const CHUNK = 512 * 1024, MAX_REQUEST = 16 * 1024 * 1024;
