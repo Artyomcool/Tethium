@@ -29,6 +29,7 @@ public final class HostService implements AutoCloseable {
     private AwakeGuard awake;
     private MediaStorage mediaStorage;
     private dev.tethium.images.ImageBilling images;
+    private dev.tethium.pages.PagePublisher pages;
     private final ScheduledExecutorService quotaMonitor=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
     private final ScheduledExecutorService scheduleMonitor=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("session-schedules-",0).factory());
     private long quotaObserved;
@@ -105,6 +106,8 @@ public final class HostService implements AutoCloseable {
         mediaStorage=new MediaStorage(data);quotaMonitor.scheduleWithFixedDelay(()->{long was=mediaStorage.bytes();mediaStorage.measure();if(was!=mediaStorage.bytes())bump();},0,10,TimeUnit.MINUTES);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", this::handle); server.setExecutor(workers); server.start();
+        // Only the real core holds the pages socket: a candidate checked on a copy of the data must not take it over.
+        try{pages=new dev.tethium.pages.PagePublisher(data,adapter instanceof CodexAdapter&&!Boolean.getBoolean("tethium.probe"));}catch(Exception e){System.err.println("Pages: "+e);}
         if(adapter instanceof CodexAdapter && !Boolean.getBoolean("tethium.probe") && Files.exists(data.resolve("mobile/enabled"))) {
             try { startMobile(); } catch(Exception e) { System.err.println("Mobile gateway: " + e); }
         }
@@ -986,6 +989,11 @@ public final class HostService implements AutoCloseable {
                         tool("session_resume", "Resume a session you paused with session_pause. A pause the user set cannot be lifted this way.", "session_id"),
                         tool("artifact_publish", "Publish HTML, Markdown, images, or a runnable build (JAR, EXE, or ZIP containing it). Remote clients can download builds and launch them on their computer. Paths are relative to your working directory or absolute.", "path", "title"),
                         tool("app_publish", "Publish a signed standalone APK from this project to the user's local Android app store. Reads package/version from the APK, verifies signing, freezes the build and updates .tethium-apps.json. Phones can install or update it in Apps. Keep the signing key and increase versionCode for automatic updates; same-version builds can be reinstalled manually. Does not install anything on a device. Path relative to the session directory or absolute; title can be empty to use the APK label.", "path", "title"),
+                        Json.object("name","page_publish","description","Publish a page of this project on the web through Tethium's Cloudflare gateway: returns a stable secret https link that works from any browser while this laptop is online. Give either path (a folder with index.html, or one file, inside the project; served read-only) or port (a local HTTP server on 127.0.0.1, which gets requests at its root and the public prefix in X-Forwarded-Prefix; use relative links). Republishing the same name keeps the link.",
+                                "inputSchema",Json.object("type","object","properties",Json.object("name",Json.object("type","string","description","lowercase letters, digits, hyphen"),"path",Json.object("type","string"),"port",Json.object("type","string")),"required",List.of("name"),"additionalProperties",false),
+                                "annotations",Json.object("readOnlyHint",false,"destructiveHint",false,"openWorldHint",true)),
+                        tool("page_unpublish", "Take a page of this project off the web; its link stops working.", "name"),
+                        Json.object("name","page_list","description","Pages this project has published, with their links.","inputSchema",Json.object("type","object","properties",Json.object(),"additionalProperties",false),"annotations",Json.object("readOnlyHint",true,"destructiveHint",false,"openWorldHint",false)),
                         tool("phone_service_publish", "Make a local service of this project reachable from its Android app through Tethium, with no port, firewall rule or typed address of its own. Writes .tethium/service.json and returns the client source for the app; Tethium on the phone handles pairing, address and tokens. Fields: name (lowercase letters, digits, hyphen), port (the service listens on 127.0.0.1), package (the Android package name).", "name", "port", "package"),
                         tool("session_rename", "Give your session a concise descriptive title.", "title"),
                         tool("session_directory", "Set this session's working directory for subsequent runs to an existing checkout in the same Git project. Use only when the user requested a worktree. Does not create worktrees.", "path")));
@@ -1031,6 +1039,13 @@ public final class HostService implements AutoCloseable {
                     }
                     case "image_record" -> { response = images.record(source.projectId(), caller, args); bump(); }
                     case "app_publish" -> { var published=dev.tethium.mobile.ApkPublisher.publish(projectRoot(source.projectId()),source.directory().resolve(args.path("path").asText()),args.path("title").asText()); response=published; if(mobile!=null) mobile.pushAppLater(published.path("packageName").asText(),published.path("versionCode").asLong()); }
+                    case "page_publish" -> {
+                        if(pages==null)throw new IllegalStateException("Публикация страниц недоступна в этом ядре");
+                        String port=args.path("port").asText("").strip();
+                        response=pages.publish(source.projectId(),projectRoot(source.projectId()),source.directory(),args.path("name").asText(),args.path("path").asText(""),port.isEmpty()?0:Integer.parseInt(port));
+                    }
+                    case "page_unpublish" -> { if(pages==null)throw new IllegalStateException("Публикация страниц недоступна в этом ядре"); response=pages.unpublish(source.projectId(),args.path("name").asText()); }
+                    case "page_list" -> { if(pages==null)throw new IllegalStateException("Публикация страниц недоступна в этом ядре"); response=pages.list(source.projectId()); }
                     case "phone_service_publish" -> response=dev.tethium.mobile.MobileGateway.publishService(projectRoot(source.projectId()),args.path("name").asText(),Integer.parseInt(args.path("port").asText().strip()),args.path("package").asText());
                     case "process_track" -> {resources.checkOwner(args.path("pid").asLong(),caller);response=store.claimProcess(caller,args.path("pid").asLong());}
                     case "session_rename" -> { store.rename(caller, args.path("title").asText()); response = Json.object("ok", true); }

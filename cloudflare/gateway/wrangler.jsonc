@@ -7,10 +7,12 @@
   "observability": { "enabled": false },
   "durable_objects": {
     "bindings": [
-      { "name": "LINKS", "class_name": "LinkRoom" }
+      { "name": "LINKS", "class_name": "LinkRoom" },
+      { "name": "PAGES", "class_name": "PagesRoom" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["LinkRoom"] }
+    { "tag": "v1", "new_sqlite_classes": ["LinkRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["PagesRoom"] }
   ]
 }
