@@ -171,7 +171,8 @@ export class PagesRoom {
       if (empty) { this.pending.delete(id); entry.resolve(new Response(null, { status, headers })); return; }
       const { readable, writable } = new TransformStream();
       entry.writer = writable.getWriter();
-      entry.resolve(new Response(readable, { status, headers }));
+      // A body the service already compressed must pass as is: by default the runtime would compress it a second time.
+      entry.resolve(new Response(readable, { status, headers, encodeBody: headers.has("content-encoding") ? "manual" : "automatic" }));
     } else if (type === RES_BODY) {
       entry.writer?.write(payload.slice()).catch(() => {});
     } else if (type === RES_END) {
