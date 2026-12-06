@@ -305,13 +305,10 @@ public final class PagePublisher implements AutoCloseable {
         var kept = new ArrayList<String>(); for (String part : header.split(";")) if (!part.strip().startsWith(COOKIE + "=")) kept.add(part.strip());
         return String.join("; ", kept);
     }
-    private static String html(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"); }
-    private static String loginPage(String next, String message) {
-        return "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Доступ по ключу</title>"
-                + "<body style='font:16px system-ui;margin:3em;max-width:30em'><h2>Доступ по ключу</h2><p>" + html(message) + "</p>"
-                + "<form method=post action='/_login'><input type=hidden name=next value=\"" + html(next) + "\">"
-                + "<input name=key type=password autocomplete=off placeholder='tpk_…' style='font:inherit;width:100%;padding:.5em;box-sizing:border-box' autofocus>"
-                + "<p><button style='font:inherit;padding:.4em 1.2em'>Войти</button></p></form></body></html>";
+    /** Sign-in page; error is why a key was refused, or null when none was given yet. */
+    private static String loginPage(String next, String error) {
+        var m = PATH.matcher(next == null ? "" : next);
+        return PageTemplates.login(next, m.matches() ? m.group(1) + "/" + m.group(2) : null, error);
     }
 
     private final class Listener implements WebSocket.Listener {
@@ -376,7 +373,7 @@ public final class PagePublisher implements AutoCloseable {
             var headers = new LinkedHashMap<String, String>();
             for (int i = 1; i < lines.length; i++) { int at = lines[i].indexOf(':'); if (at > 0) headers.merge(lines[i].substring(0, at).trim().toLowerCase(Locale.ROOT), lines[i].substring(at + 1).trim(), (a, b) -> a + ", " + b); }
             if (target.startsWith("/_login") || target.startsWith("/p/_login")) {
-                if (!method.equals("POST")) { text(id, 200, "text/html", loginPage(query(target.contains("?") ? target.substring(target.indexOf('?')) : "").getOrDefault("next", "/"), "Введите ключ доступа."), Map.of()); return; }
+                if (!method.equals("POST")) { text(id, 200, "text/html", loginPage(query(target.contains("?") ? target.substring(target.indexOf('?')) : "").getOrDefault("next", "/"), null), Map.of()); return; }
                 var form = query(new String(requestBody, StandardCharsets.UTF_8));
                 String next = form.getOrDefault("next", "/"); if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) next = "/";
                 var key = keyFor(form.get("key"));
@@ -384,10 +381,10 @@ public final class PagePublisher implements AutoCloseable {
                 redirect(id, next, setCookie(form.get("key").strip())); return;
             }
             var m = PATH.matcher(target);
-            if (!m.matches()) { text(id, 404, "text/plain", "Нет такой страницы", Map.of()); return; }
+            if (!m.matches()) { text(id, 404, "text/html", PageTemplates.notice("🔍", "Страница не найдена", "По этому адресу ничего не опубликовано. Проверьте ссылку."), Map.of()); return; }
             String slug = m.group(1), name = m.group(2), rest = m.group(3) == null ? "/" : m.group(3), q = m.group(4) == null ? "" : m.group(4);
             var page = page(slug, name);
-            if (page == null) { text(id, 404, "text/plain", "Нет такой страницы", Map.of()); return; }
+            if (page == null) { text(id, 404, "text/html", PageTemplates.notice("🔍", "Страница не найдена", "По этому адресу ничего не опубликовано. Проверьте ссылку."), Map.of()); return; }
             // ?key= in the address: check it, keep it in a cookie and drop it from the address.
             var params = query(q);
             if (params.containsKey("key")) {
@@ -401,8 +398,8 @@ public final class PagePublisher implements AutoCloseable {
             String auth = headers.get("authorization"); if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) presented = auth.substring(7).strip();
             if (headers.containsKey("x-tethium-key")) presented = headers.get("x-tethium-key");
             var key = keyFor(presented);
-            if (key == null) { text(id, 401, "text/html", loginPage(target, "Для этой страницы нужен ключ доступа."), Map.of()); return; }
-            if (!allows(key, slug, name)) { text(id, 403, "text/html", loginPage(target, "У ключа «" + key.path("name").asText() + "» нет доступа к " + slug + "/" + name + "."), Map.of()); return; }
+            if (key == null) { text(id, 401, "text/html", loginPage(target, null), Map.of()); return; }
+            if (!allows(key, slug, name)) { text(id, 403, "text/html", loginPage(target, "У ключа «" + key.path("name").asText() + "» нет доступа к этой странице. Войдите другим ключом."), Map.of()); return; }
             String prefix = "/" + slug + "/" + name;
             if (page.has("port")) {
                 var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + page.path("port").asInt() + rest + q)).timeout(Duration.ofSeconds(55))
@@ -417,19 +414,19 @@ public final class PagePublisher implements AutoCloseable {
                         .header("X-Tethium-Key-Tags", URLEncoder.encode(String.join(",", names(key.path("tags"))), StandardCharsets.UTF_8));
                 HttpResponse<InputStream> response;
                 try { response = local.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream()); }
-                catch (java.net.ConnectException e) { text(id, 502, "text/plain", "Локальный сервер страницы не запущен (порт " + page.path("port").asInt() + ")", Map.of()); return; }
+                catch (java.net.ConnectException e) { text(id, 502, "text/html", PageTemplates.notice("⏸", "Сервис недоступен", "Попробуйте открыть страницу позже."), Map.of()); return; }
                 head(id, response.statusCode(), response.headers().map()); body(id, response.body());
                 return;
             }
-            if (!method.equals("GET") && !method.equals("HEAD")) { text(id, 405, "text/plain", "Только чтение", Map.of()); return; }
+            if (!method.equals("GET") && !method.equals("HEAD")) { text(id, 405, "text/html", PageTemplates.notice("🔒", "Только чтение", "Эта страница только показывает файлы, изменять их нельзя."), Map.of()); return; }
             Path root = Path.of(page.path("path").asText()), file;
             String relative = URLDecoder.decode(rest.substring(1), StandardCharsets.UTF_8);
             if (Files.isRegularFile(root)) file = rest.equals("/") ? root : root.resolveSibling(relative).normalize();
             else file = root.resolve(relative).normalize();
             Path scope = Files.isRegularFile(root) ? root.getParent() : root;
-            if (!file.startsWith(scope)) { text(id, 403, "text/plain", "Вне опубликованной папки", Map.of()); return; }
+            if (!file.startsWith(scope)) { text(id, 403, "text/html", PageTemplates.notice("⛔", "Нет доступа", "Этот файл не входит в опубликованную страницу."), Map.of()); return; }
             if (Files.isDirectory(file)) file = file.resolve("index.html");
-            if (!Files.isRegularFile(file)) { text(id, 404, "text/plain", "Файл не найден", Map.of()); return; }
+            if (!Files.isRegularFile(file)) { text(id, 404, "text/html", PageTemplates.notice("🔍", "Файл не найден", "На этой странице нет такого файла."), Map.of()); return; }
             String type = Files.probeContentType(file); String lower = file.getFileName().toString().toLowerCase(Locale.ROOT);
             if (lower.endsWith(".js") || lower.endsWith(".mjs")) type = "text/javascript"; else if (lower.endsWith(".css")) type = "text/css"; else if (lower.endsWith(".svg")) type = "image/svg+xml"; else if (lower.endsWith(".json")) type = "application/json"; else if (lower.endsWith(".wasm")) type = "application/wasm"; else if (lower.endsWith(".html") || lower.endsWith(".htm")) type = "text/html";
             if (type == null) type = "application/octet-stream";

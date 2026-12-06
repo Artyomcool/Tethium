@@ -30,9 +30,24 @@ function frame(type, id, payload) {
   return out;
 }
 
+// Same look as the laptop's own notices (PageTemplates.java).
+const NOTICE_STYLE = ":root{--bg:#f4f5f8;--bg2:#e9ecf3;--card:#fff;--text:#1b1f2a;--muted:#6b7280;--line:#dfe3ea;--accent:#4f6bed}" +
+  "@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--bg2:#161b25;--card:#1a1f2b;--text:#e8ebf2;--muted:#9aa3b2;--line:#2a3140;--accent:#7b93ff}}" +
+  "*{box-sizing:border-box}html,body{height:100%}body{margin:0;font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);" +
+  "background:radial-gradient(1200px 600px at 20% -10%,var(--bg2),transparent),var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}" +
+  ".card{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:32px 28px 26px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 12px 40px rgba(20,30,60,.08)}" +
+  ".brand{display:flex;align-items:center;gap:10px;margin-bottom:22px;color:var(--muted);font-size:13px}" +
+  ".logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),#9b6bff);display:grid;place-items:center;color:#fff;font-weight:700}" +
+  "h1{font-size:21px;line-height:1.25;margin:0 0 6px;font-weight:650}p{color:var(--muted);margin:0}.big{font-size:40px;line-height:1;margin:0 0 14px}";
+const NOTICES = { 503: ["⏸", "Сервис недоступен"], 504: ["⏳", "Сервис недоступен"], 502: ["⏸", "Сервис недоступен"], 413: ["📦", "Слишком большой запрос"], 400: ["⚠️", "Запрос не поддерживается"] };
+
 function pageError(status, text) {
-  return new Response(`<!doctype html><meta charset="utf-8"><title>${status}</title><p style="font:16px system-ui;margin:3em">${text}</p>`,
-    { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  const [icon, title] = NOTICES[status] || ["⚠️", "Ошибка"];
+  const escape = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const html = `<!doctype html><html lang=ru><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=robots content=noindex>` +
+    `<title>${escape(title)}</title><style>${NOTICE_STYLE}</style></head><body><main class=card><div class=brand><div class=logo>T</div>Tethium</div>` +
+    `<div class=big>${icon}</div><h1>${escape(title)}</h1><p>${escape(text)}</p></main></body></html>`;
+  return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 export default {
@@ -110,7 +125,7 @@ export class PagesRoom {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     const host = this.ctx.getWebSockets("pages")[0];
-    if (!host) return pageError(503, "Ноутбук с этой страницей сейчас не в сети.");
+    if (!host) return pageError(503, "Попробуйте открыть страницу позже.");
     const url = new URL(request.url), encoder = new TextEncoder();
     let head = `${request.method} ${url.pathname}${url.search}\n`;
     for (const [name, value] of request.headers) if (!DROP.has(name) && !name.startsWith("cf-")) head += `${name}: ${value}\n`;
@@ -125,13 +140,13 @@ export class PagesRoom {
     }
     const id = this.next = (this.next % 0xFFFFFFFF) + 1;
     return new Promise(resolve => {
-      const entry = { resolve, writer: null, timer: setTimeout(() => this.fail(id, 504, "Ноутбук не ответил вовремя."), 60000) };
+      const entry = { resolve, writer: null, timer: setTimeout(() => this.fail(id, 504, "Попробуйте открыть страницу позже."), 60000) };
       this.pending.set(id, entry);
       try {
         host.send(frame(REQ_HEAD, id, encoder.encode(head)));
         for (const part of parts) for (let at = 0; at < part.length; at += CHUNK) host.send(frame(REQ_BODY, id, part.subarray(at, at + CHUNK)));
         host.send(frame(REQ_END, id, new Uint8Array(0)));
-      } catch { this.fail(id, 502, "Связь с ноутбуком прервалась."); }
+      } catch { this.fail(id, 502, "Попробуйте открыть страницу позже."); }
     });
   }
 
@@ -162,10 +177,10 @@ export class PagesRoom {
     } else if (type === RES_END) {
       this.pending.delete(id); entry.writer?.close().catch(() => {});
     } else if (type === RES_ERROR) {
-      this.fail(id, 502, new TextDecoder().decode(payload) || "Ошибка на ноутбуке.");
+      this.fail(id, 502, "Попробуйте открыть страницу позже.");
     }
   }
 
-  webSocketClose() { for (const id of [...this.pending.keys()]) this.fail(id, 502, "Связь с ноутбуком прервалась."); }
+  webSocketClose() { for (const id of [...this.pending.keys()]) this.fail(id, 502, "Попробуйте открыть страницу позже."); }
   webSocketError(socket) { socket.close(1011, "relay_error"); }
 }
