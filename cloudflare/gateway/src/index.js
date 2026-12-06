@@ -13,9 +13,12 @@ function denied(status = 401, message = "denied") {
   });
 }
 
-// Published pages: https://<worker>/p/<room>-<secret>/... reaches the laptop that holds the room's pages socket.
-const PAGE = /^\/p\/([A-Za-z0-9]{10})-([A-Za-z0-9_-]{16,64})(\/.*)?$/;
-const PAGE_HOST = /^\/v1\/pages\/([A-Za-z0-9]{10})$/;
+// Published pages: https://<worker>/p/<project>/<page>/... reaches the laptop that holds the pages socket. Access is
+// checked there, by keys the laptop issues; the worker only carries requests.
+const PAGE = /^\/p\/([a-z0-9][a-z0-9-]{0,60})\/([a-z0-9][a-z0-9-]{0,40})(\/.*)?$/;
+const PAGE_LOGIN = /^\/p\/_login$/;
+const PAGE_HOST = /^\/v1\/pages\/(main)$/;
+const PAGE_ROOM = "main";
 const CHUNK = 512 * 1024, MAX_REQUEST = 16 * 1024 * 1024;
 const REQ_HEAD = 1, REQ_BODY = 2, REQ_END = 3, RES_HEAD = 4, RES_BODY = 5, RES_END = 6, RES_ERROR = 7;
 const DROP = new Set(["connection", "keep-alive", "transfer-encoding", "upgrade", "content-length", "te", "trailer", "proxy-authorization", "proxy-connection"]);
@@ -43,10 +46,10 @@ export default {
       return env.PAGES.getByName(pageHost[1]).fetch(request);
     }
     const page = url.pathname.match(PAGE);
-    if (page) {
+    if (page || PAGE_LOGIN.test(url.pathname)) {
       if (request.headers.get("upgrade")) return pageError(400, "WebSocket через опубликованную страницу не поддерживается.");
-      if (page[3] === undefined) return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 301);
-      return env.PAGES.getByName(page[1]).fetch(request);
+      if (page && page[3] === undefined) return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 301);
+      return env.PAGES.getByName(PAGE_ROOM).fetch(request);
     }
     const match = url.pathname.match(/^\/v1\/connect\/([A-Za-z0-9_-]+)$/);
     if (!match || request.headers.get("upgrade")?.toLowerCase() !== "websocket") return denied(404, "not_found");

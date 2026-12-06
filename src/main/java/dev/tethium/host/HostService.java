@@ -308,6 +308,12 @@ public final class HostService implements AutoCloseable {
         }
         if(path.equals("/claude/auth/login")){if(claudeLogin==null)throw new IllegalStateException("Claude CLI не подключён");return claudeLogin.start();}
         if (path.equals("/quota/refresh")) { quota.refresh(); return quotaState(); }
+        // Page keys are the user's: only this local API issues, changes or revokes them, sessions cannot.
+        if(path.startsWith("/pages/keys")){
+            if(pages==null)throw new IllegalStateException("Публикация страниц недоступна в этом ядре");
+            var b=body==null?Json.object():body;
+            return switch(path){case "/pages/keys"->pages.keys();case "/pages/keys/issue"->pages.issueKey(b);case "/pages/keys/update"->pages.updateKey(b);case "/pages/keys/revoke"->pages.revokeKey(b.path("id").asText());default->throw new IllegalArgumentException("Unknown pages action");};
+        }
         if(path.equals("/images/config")){var result=images.configure(body==null?Json.object():body);quotaMonitor.execute(()->{images.syncBilling();bump();});bump();return result;}
         if(path.equals("/quota/guards")){
             var provider=AgentAdapter.Provider.of(body.path("provider").asText(null));
@@ -989,7 +995,7 @@ public final class HostService implements AutoCloseable {
                         tool("session_resume", "Resume a session you paused with session_pause. A pause the user set cannot be lifted this way.", "session_id"),
                         tool("artifact_publish", "Publish HTML, Markdown, images, or a runnable build (JAR, EXE, or ZIP containing it). Remote clients can download builds and launch them on their computer. Paths are relative to your working directory or absolute.", "path", "title"),
                         tool("app_publish", "Publish a signed standalone APK from this project to the user's local Android app store. Reads package/version from the APK, verifies signing, freezes the build and updates .tethium-apps.json. Phones can install or update it in Apps. Keep the signing key and increase versionCode for automatic updates; same-version builds can be reinstalled manually. Does not install anything on a device. Path relative to the session directory or absolute; title can be empty to use the APK label.", "path", "title"),
-                        Json.object("name","page_publish","description","Publish a page of this project on the web through Tethium's Cloudflare gateway: returns a stable secret https link that works from any browser while this laptop is online. Give either path (a folder with index.html, or one file, inside the project; served read-only) or port (a local HTTP server on 127.0.0.1, which gets requests at its root and the public prefix in X-Forwarded-Prefix; use relative links). Republishing the same name keeps the link.",
+                        Json.object("name","page_publish","description","Publish a page of this project on the web through Tethium's Cloudflare gateway at https://<gateway>/p/<project>/<name>/, reachable from any browser while this laptop is online. Every page needs an access key: keys and their grants are issued by the user in Tethium, not by sessions; a visitor opens the page once with ?key=<key> or sends Authorization: Bearer <key>. Give either path (a folder with index.html, or one file, inside the project; served read-only) or port (a local HTTP server on 127.0.0.1, which gets requests at its root and the public prefix in X-Forwarded-Prefix; use relative links). Republishing the same name keeps the link.",
                                 "inputSchema",Json.object("type","object","properties",Json.object("name",Json.object("type","string","description","lowercase letters, digits, hyphen"),"path",Json.object("type","string"),"port",Json.object("type","string")),"required",List.of("name"),"additionalProperties",false),
                                 "annotations",Json.object("readOnlyHint",false,"destructiveHint",false,"openWorldHint",true)),
                         tool("page_unpublish", "Take a page of this project off the web; its link stops working.", "name"),
