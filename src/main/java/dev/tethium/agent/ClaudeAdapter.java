@@ -78,7 +78,13 @@ public final class ClaudeAdapter implements AgentAdapter {
             cancellation.onSteer(message -> {
                 synchronized (steered) {
                     if (closing[0] || !process.isAlive()) return false;
-                    try { steered.add(message.text()); process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(message.text(), message.images())))); return true; }
+                    // "Now" interrupts what the model is doing: the interrupted turn ends and the same process, same conversation,
+                    // takes the message right away instead of after a long command finishes.
+                    try {
+                        steered.add(message.text()); process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(message.text(), message.images()))));
+                        process.send(Json.object("type", "control_request", "request_id", UUID.randomUUID().toString(), "request", Json.object("subtype", "interrupt")));
+                        return true;
+                    }
                     catch (Exception failed) { steered.remove(message.text()); return false; }
                 }
             });
@@ -160,14 +166,18 @@ public final class ClaudeAdapter implements AgentAdapter {
                             // empty result and only then answers our prompt. Ending the run here would answer nothing at all.
                             stale[0] = message; continue;
                         }
+                        // A turn closed by our own interrupt for "now" (or any turn ending while such a message is unread) is not the end:
+                        // the same process answers the message next. Its "interrupted" error is not part of the answer.
+                        if (!cancellation.isCancelled()) {
+                            boolean unread; synchronized (steered) { unread = !steered.isEmpty(); if (!unread) closing[0] = true; }
+                            if (unread) { resultWaitSince = System.nanoTime(); if (!text.isEmpty() && !text.toString().endsWith("\n\n")) { text.append("\n\n"); events.accept(new Event("text", "\n\n", message)); } continue; }
+                        }
                         if (text.isEmpty()) text.append(Json.text(message, "result"));
                         if (!success) {
                             for (var error : message.path("errors")) text.append(text.isEmpty() ? "" : "\n").append(error.asText());
                             if (text.isEmpty()) { String diagnostic = process.diagnostic().strip(); text.append(diagnostic.isEmpty() ? "Claude завершил ход с ошибкой (" + message.path("subtype").asText() + ")." : diagnostic); }
                         }
                         if (cancellation.isCancelled()) { events.accept(new Event("finished", "interrupted", message)); return new Result(conversation, Status.CANCELLED, text.toString()); }
-                        boolean unread; synchronized (steered) { unread = success && !steered.isEmpty(); if (!unread) closing[0] = true; }
-                        if (unread) { resultWaitSince = System.nanoTime(); if (!text.isEmpty() && !text.toString().endsWith("\n\n")) { text.append("\n\n"); events.accept(new Event("text", "\n\n", message)); } continue; }
                         events.accept(new Event("finished", success ? "completed" : "failed", message));
                         return new Result(conversation, success ? Status.COMPLETED : Status.FAILED, text.toString());
                     }

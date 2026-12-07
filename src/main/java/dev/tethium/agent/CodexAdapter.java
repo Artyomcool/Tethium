@@ -99,19 +99,25 @@ public final class CodexAdapter implements AgentAdapter {
             }
             var turn = process.call("turn/start", turnParams, Duration.ofSeconds(30));
             String turnId = turn.path("turn").path("id").asText();
+            final String[] current = {turnId};
             cancellation.onCancel(() -> {
-                try { process.call("turn/interrupt", Json.object("threadId", threadId, "turnId", turnId), Duration.ofSeconds(5)); }
+                try { process.call("turn/interrupt", Json.object("threadId", threadId, "turnId", current[0]), Duration.ofSeconds(5)); }
                 catch (Exception ignored) { process.stop(); }
             });
-            // "Now" from the user goes into this very turn; a turn that has already ended rejects it by its id.
+            // "Now" interrupts what the model is doing and starts the next turn of the same thread with the message, inside
+            // this run: nothing is cancelled. Messages wait here until the interrupted (or just finished) turn completes.
+            var pendingSteer = new java.util.ArrayDeque<com.fasterxml.jackson.databind.node.ArrayNode>(); boolean[] steerClosed = {false};
             cancellation.onSteer(message -> {
-                try {
-                    var input = Json.MAPPER.createArrayNode().add(Json.object("type", "text", "text", message.text(), "text_elements", List.of()));
-                    for (var image : message.images()) input.add(Json.object("type", "localImage", "path", image.toAbsolutePath().toString()));
-                    process.call("turn/steer", Json.object("threadId", threadId, "expectedTurnId", turnId, "input", input), Duration.ofSeconds(15));
-                    return true;
-                } catch (Exception rejected) { return false; }
+                var input = Json.MAPPER.createArrayNode().add(Json.object("type", "text", "text", message.text(), "text_elements", List.of()));
+                for (var image : message.images()) input.add(Json.object("type", "localImage", "path", image.toAbsolutePath().toString()));
+                synchronized (pendingSteer) { if (steerClosed[0]) return false; pendingSteer.add(input); }
+                try { process.call("turn/interrupt", Json.object("threadId", threadId, "turnId", current[0]), Duration.ofSeconds(15)); return true; }
+                catch (Exception notRunning) {
+                    // The turn may be completing right now: if the loop has already taken the message it will be answered.
+                    synchronized (pendingSteer) { return !pendingSteer.removeIf(x -> x == input); }
+                }
             });
+            try {
             long deadline = System.nanoTime() + request.timeout().toNanos();
             long cancelDeadline = Long.MAX_VALUE;
             var text = new StringBuilder();
@@ -157,6 +163,17 @@ public final class CodexAdapter implements AgentAdapter {
                 } else if (event.equals("turn/completed")) {
                     var terminal = payload.path("turn");
                     String status = Json.text(terminal, "status");
+                    com.fasterxml.jackson.databind.node.ArrayNode next = null;
+                    if (!cancellation.isCancelled()) synchronized (pendingSteer) {
+                        for (var more = pendingSteer.poll(); more != null; more = pendingSteer.poll()) { if (next == null) next = more; else next.addAll(more); }
+                        if (next == null) steerClosed[0] = true;
+                    } else synchronized (pendingSteer) { steerClosed[0] = true; }
+                    if (next != null) {
+                        var nextParams = turnParams.deepCopy(); nextParams.set("input", next);
+                        current[0] = process.call("turn/start", nextParams, Duration.ofSeconds(30)).path("turn").path("id").asText();
+                        if (!text.isEmpty() && !text.toString().endsWith("\n\n")) { text.append("\n\n"); events.accept(new Event("text", "\n\n", message)); }
+                        lastMessageItem = null; continue;
+                    }
                     if (status.equals("failed")) {
                         String reason = terminal.path("error").path("message").asText("Codex failed to complete the turn");
                         if (canRecover && !workStarted && !inputRecorded && text.isEmpty() && compactionId != null && !compactionId.isBlank() && unsupportedCompactionSearch(reason))
@@ -174,6 +191,7 @@ public final class CodexAdapter implements AgentAdapter {
                 } else events.accept(new Event(event, "", message));
             }
             throw new java.util.concurrent.TimeoutException("Codex turn timed out");
+            } finally { synchronized (pendingSteer) { steerClosed[0] = true; } }
         } catch (Exception failure) {
             if (cancellation.isCancelled()) return new Result(conversationId, Status.CANCELLED, "");
             throw failure;
