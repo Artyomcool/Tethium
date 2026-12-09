@@ -112,6 +112,10 @@ public final class PagePublisher implements AutoCloseable {
     // ---- pages ----
     /** Publishes or replaces a page of a project. Exactly one of path (a folder or file in the project) or port. */
     public synchronized JsonNode publish(String projectId, Path projectRoot, Path directory, String name, String path, int port) throws IOException {
+        return publish(projectId, projectRoot, directory, name, path, port, null);
+    }
+    /** start: a command that starts the page's server (port pages only); it runs in the session's directory when a visitor comes and nothing listens. */
+    public synchronized JsonNode publish(String projectId, Path projectRoot, Path directory, String name, String path, int port, String start) throws IOException {
         if (!enabled()) throw new IllegalStateException("Cloudflare-шлюз Tethium не настроен (mobile/relay.json)");
         if (!name.matches(NAME)) throw new IllegalArgumentException("Имя страницы: строчные латинские буквы, цифры и дефис");
         if ((path == null || path.isBlank()) == (port <= 0)) throw new IllegalArgumentException("Укажите либо path (папку или файл проекта), либо port (локальный сервер 127.0.0.1)");
@@ -121,8 +125,12 @@ public final class PagePublisher implements AutoCloseable {
         if (!registry.has("projects")) registry.set("projects", Json.object());
         ((ObjectNode) registry.path("projects")).put(projectId, slug);
         var entry = Json.object("name", name, "project", projectId, "slug", slug, "createdAt", System.currentTimeMillis());
-        if (port > 0) { if (port > 65535) throw new IllegalArgumentException("Неверный порт"); entry.put("port", port); }
+        if (port > 0) {
+            if (port > 65535) throw new IllegalArgumentException("Неверный порт"); entry.put("port", port);
+            if (start != null && !start.isBlank()) { entry.put("start", start.strip()); entry.put("cwd", directory.toRealPath().toString()); }
+        }
         else {
+            if (start != null && !start.isBlank()) throw new IllegalArgumentException("start нужен только странице с port");
             Path target = directory.resolve(path).toRealPath();
             if (!target.startsWith(projectRoot.toRealPath())) throw new IllegalArgumentException("Публиковать можно только файлы внутри проекта");
             entry.put("path", target.toString());
@@ -147,7 +155,42 @@ public final class PagePublisher implements AutoCloseable {
         String id = p.path("slug").asText() + "/" + p.path("name").asText();
         var keys = Json.MAPPER.createArrayNode();
         for (var k : registry.path("keys")) if (allows(k, p.path("slug").asText(), p.path("name").asText())) keys.add(k.path("name").asText());
-        return Json.object("name", p.path("name").asText(), "id", id, "url", origin() + "/" + id + "/", "source", p.has("port") ? "http://127.0.0.1:" + p.path("port").asInt() : p.path("path").asText(), "keys", keys);
+        var out = Json.object("name", p.path("name").asText(), "id", id, "url", origin() + "/" + id + "/", "source", p.has("port") ? "http://127.0.0.1:" + p.path("port").asInt() : p.path("path").asText(), "keys", keys);
+        if (p.has("start")) { out.put("start", p.path("start").asText()); out.put("cwd", p.path("cwd").asText()); }
+        return out;
+    }
+
+    // ---- servers started on demand ----
+    private final Map<String, Process> servers = new ConcurrentHashMap<>();
+    private static boolean listening(int port) {
+        try (var s = new java.net.Socket()) { s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500); return true; } catch (IOException e) { return false; }
+    }
+    /** Starts the page's server when nothing listens on its port and waits for it; false when it has no start command or did not come up. */
+    private boolean startServer(JsonNode page) {
+        if (!page.has("start")) return false;
+        int port = page.path("port").asInt(); String id = page.path("slug").asText() + "/" + page.path("name").asText();
+        synchronized (servers) {
+            if (listening(port)) return true;
+            var running = servers.get(id);
+            if (running == null || !running.isAlive()) {
+                try {
+                    Path logs = Files.createDirectories(file.resolveSibling("pages-logs"));
+                    boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+                    var command = windows ? List.of("cmd.exe", "/c", page.path("start").asText()) : List.of("sh", "-c", page.path("start").asText());
+                    var builder = new ProcessBuilder(command).directory(Path.of(page.path("cwd").asText()).toFile()).redirectErrorStream(true)
+                            .redirectOutput(ProcessBuilder.Redirect.appendTo(logs.resolve(id.replace('/', '-') + ".log").toFile()));
+                    builder.environment().remove("JAVA_TOOL_OPTIONS");
+                    servers.put(id, builder.start());
+                } catch (IOException e) { lastError = "start " + id + ": " + e.getMessage(); return false; }
+            }
+        }
+        long end = System.nanoTime() + 40_000_000_000L;
+        while (System.nanoTime() < end) {
+            if (listening(port)) return true;
+            var process = servers.get(id); if (process != null && !process.isAlive()) return false;
+            try { Thread.sleep(250); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return false;
     }
     private synchronized JsonNode page(String slug, String name) {
         for (var p : registry.path("pages")) if (p.path("slug").asText().equals(slug) && p.path("name").asText().equals(name)) return p;
@@ -413,8 +456,14 @@ public final class PagePublisher implements AutoCloseable {
                 builder.header("X-Forwarded-Prefix", prefix).header("X-Forwarded-Proto", "https").header("X-Tethium-Key-Name", URLEncoder.encode(key.path("name").asText(), StandardCharsets.UTF_8))
                         .header("X-Tethium-Key-Tags", URLEncoder.encode(String.join(",", names(key.path("tags"))), StandardCharsets.UTF_8));
                 HttpResponse<InputStream> response;
-                try { response = local.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream()); }
-                catch (java.net.ConnectException e) { text(id, 502, "text/html", PageTemplates.notice("⏸", "Сервис недоступен", "Попробуйте открыть страницу позже."), Map.of()); return; }
+                var built = builder.build();
+                try { response = local.send(built, HttpResponse.BodyHandlers.ofInputStream()); }
+                catch (java.net.ConnectException e) {
+                    // Nothing listens: a page with a start command gets its server started now, then the request is retried.
+                    if (!startServer(page)) { text(id, 502, "text/html", PageTemplates.notice("⏸", "Сервис недоступен", "Попробуйте открыть страницу позже."), Map.of()); return; }
+                    try { response = local.send(built, HttpResponse.BodyHandlers.ofInputStream()); }
+                    catch (java.net.ConnectException again) { text(id, 502, "text/html", PageTemplates.notice("⏸", "Сервис недоступен", "Попробуйте открыть страницу позже."), Map.of()); return; }
+                }
                 head(id, response.statusCode(), response.headers().map()); body(id, response.body());
                 return;
             }
