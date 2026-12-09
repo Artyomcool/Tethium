@@ -20,7 +20,7 @@ final class MachineUsagePanel extends JComponent {
     private boolean mediaFull(){return value.path("mediaBytes").asLong(0)>=value.path("mediaLimit").asLong(Long.MAX_VALUE);}
     private void openMediaFolder(){
         var folder=new java.io.File(value.path("mediaFolder").asText(""));
-        if(folder.isDirectory())try{Desktop.getDesktop().open(folder);}catch(Exception ignored){}
+        if(folder.isDirectory())OpenOutside.open(folder.toPath(),null);
     }
     void update(JsonNode value){this.value=value;repaint();}
     @Override public String getToolTipText(MouseEvent event){

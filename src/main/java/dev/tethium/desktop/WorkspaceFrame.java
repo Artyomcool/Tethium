@@ -1233,7 +1233,7 @@ public final class WorkspaceFrame extends JFrame {
     private void openLink(String link) {
         if (link == null || link.isBlank() || link.startsWith("#")) return;
         try {
-            if (link.startsWith("https://") || link.startsWith("http://")) { Desktop.getDesktop().browse(URI.create(link)); return; }
+            if (link.startsWith("https://") || link.startsWith("http://")) { OpenOutside.browse(URI.create(link), this::error); return; }
             String clean = link.replaceFirst(":\\d+(?::\\d+)?$", "");
             Path path;
             if (clean.startsWith("file:")) path = Path.of(URI.create(clean));
@@ -1266,7 +1266,7 @@ public final class WorkspaceFrame extends JFrame {
             artifacts.setSelectedItem(chosen); applying = false;
             showPreview(true);
         }
-        else try { Desktop.getDesktop().open(path.toFile()); } catch (Exception e) { error(e); }
+        else OpenOutside.open(path, this::error);
     }
     private boolean viewingPinnedFile(){return selectedFile!=null||(selected!=null&&sessions.containsKey(selected)&&artifacts.getSelectedItem() instanceof Artifact a&&a.path.toString().equals(sessions.get(selected).path("pinnedFile").asText()));}
     private boolean confirmUnpin(){return JOptionPane.showConfirmDialog(this,"Закрыть и открепить файл? Сам файл останется на диске.","Закреплённый файл",JOptionPane.YES_NO_OPTION,JOptionPane.QUESTION_MESSAGE)==JOptionPane.YES_OPTION;}
@@ -1331,11 +1331,12 @@ public final class WorkspaceFrame extends JFrame {
     private void receiveBuild(boolean launch){
         if(!(host instanceof dev.tethium.remote.RemoteClient remote)||!(artifacts.getSelectedItem() instanceof Artifact artifact))return;
         getBuild.setEnabled(false);runBuild.setEnabled(false);
-        action(()->{try{Path downloaded=remote.download(artifact.path);if(!launch){SwingUtilities.invokeLater(()->{try{Desktop.getDesktop().open(downloaded.getParent().toFile());}catch(Exception e){error(e);}});return;}
+        // Its own thread: a large download must not hold up every other action of the window behind it.
+        Thread.ofVirtual().name("receive-build").start(()->{try{try{Path downloaded=remote.download(artifact.path);if(!launch){OpenOutside.open(downloaded.getParent(),this::error);return;}
             var entries=dev.tethium.remote.ArtifactLauncher.entries(downloaded);if(entries.isEmpty())throw new IllegalArgumentException("В сборке нет JAR или EXE");
             Path[] selectedEntry={entries.size()==1?entries.getFirst():null};if(entries.size()>1)SwingUtilities.invokeAndWait(()->selectedEntry[0]=(Path)JOptionPane.showInputDialog(this,"Что запустить?","Сборка",JOptionPane.QUESTION_MESSAGE,null,entries.toArray(),entries.getFirst()));
             if(selectedEntry[0]!=null){var process=dev.tethium.remote.ArtifactLauncher.launch(selectedEntry[0]);SwingUtilities.invokeLater(()->JOptionPane.showMessageDialog(this,"Сборка запущена на этом компьютере · PID "+process.pid()+"\nЖурнал: "+selectedEntry[0].getParent().resolve("tethium-launch.log")));}
-        }finally{SwingUtilities.invokeLater(()->{getBuild.setEnabled(true);runBuild.setEnabled(true);});}});
+        }finally{SwingUtilities.invokeLater(()->{getBuild.setEnabled(true);runBuild.setEnabled(true);});}}catch(Exception e){SwingUtilities.invokeLater(()->error(e));}});
     }
     private void toggleFullScreen() { if (fullScreenPreview == null) enterFullScreen(); else exitFullScreen(); }
     private void enterFullScreen() {
