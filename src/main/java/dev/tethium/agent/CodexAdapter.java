@@ -1,5 +1,6 @@
 package dev.tethium.agent;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.tethium.json.Json;
 import java.time.Duration;
 import java.util.*;
@@ -12,7 +13,23 @@ public final class CodexAdapter implements AgentAdapter {
     @Override public List<String> executable() { return executable; }
     @Override public Provider provider() { return Provider.CODEX; }
 
+    /** The stored thread could not be opened at all (its journal can grow to hundreds of MB and time out). */
+    private static final class ResumeFailed extends Exception { ResumeFailed(Throwable cause) { super(cause); } }
     @Override public Result run(Request request, java.util.function.Consumer<Event> events, Cancellation cancellation) throws Exception {
+        try {
+            return runResumable(request, events, cancellation);
+        } catch (ResumeFailed failure) {
+            if (cancellation.isCancelled()) return new Result(request.conversationId(), Status.CANCELLED, "");
+            // Continue in a new thread of a fresh process instead of failing every run from now on.
+            events.accept(new Event("system", "thread-reset", Json.object("reason", String.valueOf(failure.getCause()))));
+            String note = "\nTethium: your previous Codex thread " + request.conversationId() + " could not be opened any more (" + failure.getCause()
+                    + "), so this is a new thread with no memory of it. Rebuild the picture from session_history of your own session and from your notes and files before acting.\n";
+            var fresh = new Request(request.directory(), note + request.prompt(), null, request.model(), request.toolsUrl(), request.toolsToken(), request.timeout(),
+                    request.access(), request.requests(), request.reasoningEffort(), request.images());
+            return runResumable(fresh, events, cancellation);
+        }
+    }
+    private Result runResumable(Request request, java.util.function.Consumer<Event> events, Cancellation cancellation) throws Exception {
         try {
             try {
                 return runTurn(request, request.conversationId(), events, cancellation, true, null);
@@ -77,7 +94,12 @@ public final class CodexAdapter implements AgentAdapter {
                 method = "thread/resume";
                 params.put("threadId", conversationId);
             }
-            var thread = process.call(method, params, Duration.ofSeconds(60));
+            JsonNode thread;
+            try { thread = process.call(method, params, Duration.ofSeconds(60)); }
+            catch (Exception failed) {
+                if (method.equals("thread/resume") && retry == null && canRecover && !cancellation.isCancelled()) throw new ResumeFailed(failed);
+                throw failed;
+            }
             String threadId = thread.path("thread").path("id").asText();
             if (threadId.isBlank()) throw new IllegalStateException("Codex did not return a thread id");
             if (retry != null && !retry.threadId.equals(threadId)) throw new java.io.IOException("Search recovery resumed a different Codex thread");

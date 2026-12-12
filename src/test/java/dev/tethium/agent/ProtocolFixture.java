@@ -29,6 +29,7 @@ public final class ProtocolFixture {
                 case "config/read" -> output(Json.object("id", id, "result", Json.object("config", Json.object("model", "first-model", "model_reasoning_effort", "high"))));
                 case "thread/start", "thread/resume" -> {
                     if (mode.equals("quota") || mode.equals("models")) throw new AssertionError("Discovery must not create or resume a thread");
+                    if (mode.equals("codex-resume-broken") && request.path("method").asText().equals("thread/resume")) { output(Json.object("id", id, "error", Json.object("code", -32603, "message", ""))); continue; }
                     if (mode.equals("codex-effort") && (!request.path("params").path("model").asText().equals("chosen-model") || !request.path("params").path("config").path("model_reasoning_effort").asText().equals("max"))) throw new AssertionError("Model/effort missing from thread start/resume");
                     if (mode.equals("codex-full-access") && (!request.path("params").path("approvalPolicy").asText().equals("never") || !request.path("params").path("sandbox").asText().equals("danger-full-access")))
                         throw new AssertionError("Full access was not applied when opening the thread");

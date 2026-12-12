@@ -44,6 +44,14 @@ class AdapterProtocolTest {
         assertEquals("Hello world", result.text());
         assertTrue(events.stream().anyMatch(e -> e.type().equals("test/notification")));
     }
+    /** A stored thread that cannot be opened any more does not fail every run: the run goes on in a new thread with a note. */
+    @Test void codexContinuesInANewThreadWhenTheOldOneCannotBeResumed() throws Exception {
+        var events = new ArrayList<AgentAdapter.Event>();
+        var result = new CodexAdapter(command("codex-resume-broken")).run(request("huge-old-thread"), events::add, new Cancellation());
+        assertEquals(AgentAdapter.Status.COMPLETED, result.status(), result.text());
+        assertEquals("codex-thread", result.conversationId());
+        assertTrue(events.stream().anyMatch(e -> e.type().equals("system") && e.text().equals("thread-reset")));
+    }
     @Test void codexCancellationUsesInterruptProtocol() throws Exception {
         var cancel = new Cancellation();
         var result = new CodexAdapter(command("codex-cancel")).run(request("codex-thread"), e -> { if (e.type().equals("text")) cancel.cancel(); }, cancel);
