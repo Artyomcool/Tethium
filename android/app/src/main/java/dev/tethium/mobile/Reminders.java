@@ -12,13 +12,15 @@ import java.util.concurrent.*;
 /**
  * Reminders on the phone. The laptop sends the active ones in its state ahead of time, so the phone raises a silent notification
  * at the due time by itself, out of reach of the laptop too. The notification cannot be swiped away and has no buttons: a tap
- * opens the reminder in the app, where the five answers are. An answer is applied here at once and kept until the laptop has it.
+ * opens the reminder in the app, where the answers are. An answer is applied here at once and kept until the laptop has it.
  */
 final class Reminders {
     static final String CHANNEL="reminders",EXTRA="reminder",LIST="reminderList";
     static final String ALARM="dev.tethium.mobile.REMINDER_ALARM",REPOST="dev.tethium.mobile.REMINDER_REPOST";
-    static final int[] SNOOZES={10,60,120,1440};
-    static final String[] SNOOZE_LABELS={"10 минут","1 час","2 часа","Сутки"};
+    /** 0: until tomorrow 12:00 on the phone's clock. */
+    static final int[] SNOOZES={10,60,120,480,720,1440,0};
+    static final String[] SNOOZE_LABELS={"10 минут","1 час","2 часа","8 часов","12 часов","Сутки","Завтра 12:00"};
+    static long tomorrowNoon(){var c=java.util.Calendar.getInstance();c.add(java.util.Calendar.DAY_OF_MONTH,1);c.set(java.util.Calendar.HOUR_OF_DAY,12);c.set(java.util.Calendar.MINUTE,0);c.set(java.util.Calendar.SECOND,0);c.set(java.util.Calendar.MILLISECOND,0);return c.getTimeInMillis();}
     private static final int SYNC_JOB=7031,DELIVER_JOB=7032;
     static final ExecutorService IO=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"tethium-reminders");t.setDaemon(true);return t;});
     /** Shown screens refresh themselves when the local list changes. */
@@ -50,7 +52,7 @@ final class Reminders {
             for(int j=0;j<pending.length();j++){var a=pending.optJSONObject(j);if(!id.equals(a.optString("id")))continue;
                 String action=a.optString("action");
                 if(!action.equals("snooze"))gone=true;
-                else if(r.optLong("dueAt")==a.optLong("dueAt"))try{r.put("dueAt",a.optLong("at")+a.optInt("minutes")*60_000L);r.put("snoozes",r.optInt("snoozes")+1);}catch(JSONException ignored){}
+                else if(r.optLong("dueAt")==a.optLong("dueAt"))try{r.put("dueAt",a.has("until")?a.optLong("until"):a.optLong("at")+a.optInt("minutes")*60_000L);r.put("snoozes",r.optInt("snoozes")+1);}catch(JSONException ignored){}
             }
             if(!gone)result.put(r);
         }
@@ -58,14 +60,15 @@ final class Reminders {
         reschedule(c);
     }
 
-    /** One of the five answers, or removal from the list. Works offline: applied here first, delivered when the laptop is reachable. */
+    /** One of the answers (snoozes, done), or removal from the list. Works offline: applied here first, delivered when the laptop is reachable. */
     static synchronized void answer(Context c,String id,String action,int minutes){
         var r=find(c,id);if(r==null)return;long now=System.currentTimeMillis();
         try{
-            var answer=new JSONObject().put("id",id).put("action",action).put("at",now).put("dueAt",r.optLong("dueAt"));if(minutes>0)answer.put("minutes",minutes);
+            long until=action.equals("snooze")&&minutes<=0?tomorrowNoon():0;
+            var answer=new JSONObject().put("id",id).put("action",action).put("at",now).put("dueAt",r.optLong("dueAt"));if(minutes>0)answer.put("minutes",minutes);if(until>0)answer.put("until",until);
             var pending=answers(c);pending.put(answer);
             var all=list(c);var kept=new JSONArray();
-            for(int i=0;i<all.length();i++){var x=all.optJSONObject(i);if(!id.equals(x.optString("id"))){kept.put(x);continue;}if(action.equals("snooze")){x.put("dueAt",now+minutes*60_000L);x.put("snoozes",x.optInt("snoozes")+1);kept.put(x);}}
+            for(int i=0;i<all.length();i++){var x=all.optJSONObject(i);if(!id.equals(x.optString("id"))){kept.put(x);continue;}if(action.equals("snooze")){x.put("dueAt",until>0?until:now+minutes*60_000L);x.put("snoozes",x.optInt("snoozes")+1);kept.put(x);}}
             prefs(c).edit().putString("answers",pending.toString()).putString("list",kept.toString()).apply();
         }catch(JSONException ignored){}
         c.getSystemService(NotificationManager.class).cancel(CHANNEL,id.hashCode());
@@ -83,7 +86,7 @@ final class Reminders {
         try{
             while(true){
                 var pending=answers(c);if(pending.length()==0)break;var a=pending.getJSONObject(0);
-                var body=new JSONObject().put("by","phone").put("at",a.optLong("at")).put("dueAt",a.optLong("dueAt"));if(a.has("minutes"))body.put("minutes",a.optInt("minutes"));
+                var body=new JSONObject().put("by","phone").put("at",a.optLong("at")).put("dueAt",a.optLong("dueAt"));if(a.has("minutes"))body.put("minutes",a.optInt("minutes"));if(a.has("until"))body.put("until",a.optLong("until"));
                 try{connection.request("/reminders/"+a.getString("id")+"/"+a.getString("action"),body);}
                 catch(Connection.ApiException refused){if(refused.status>=500)throw refused;}
                 synchronized(Reminders.class){var now=answers(c);var rest=new JSONArray();boolean dropped=false;for(int i=0;i<now.length();i++){var x=now.optJSONObject(i);if(!dropped&&x.toString().equals(a.toString())){dropped=true;continue;}rest.put(x);}prefs(c).edit().putString("answers",rest.toString()).apply();}

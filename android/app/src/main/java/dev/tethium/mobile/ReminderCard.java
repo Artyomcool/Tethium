@@ -47,9 +47,10 @@ final class ReminderCard implements AutoCloseable {
         String session=r.optString("sessionTitle");int snoozes=r.optInt("snoozes");
         screenContent.addView(ui.label((Reminders.firing(r)?"Пора · ":"Сработает ")+Reminders.when(r.optLong("dueAt"))+(session.isEmpty()?"":" · из «"+session+"»")+(snoozes>0?" · откладывалось "+snoozes:""),14,Ui.MUTED));
         ui.gap(screenContent,20);screenContent.addView(ui.label("Отложить на",13,Ui.MUTED));ui.gap(screenContent,8);
-        for(int row=0;row<2;row++){
-            var line=ui.row();
-            for(int k=0;k<2;k++){int i=row*2+k;int minutes=Reminders.SNOOZES[i];var b=ui.button(Reminders.SNOOZE_LABELS[i],()->answer(r.optString("id"),"snooze",minutes));var lp=new LinearLayout.LayoutParams(0,ui.dp(52),1);lp.setMargins(k==0?0:ui.dp(4),0,k==0?ui.dp(4):0,0);line.addView(b,lp);}
+        int count=Reminders.SNOOZES.length;
+        for(int row=0;row*2<count;row++){
+            var line=ui.row();boolean single=row*2+1>=count;
+            for(int k=0;k<2;k++){int i=row*2+k;if(i>=count)break;int minutes=Reminders.SNOOZES[i];var b=ui.button(Reminders.SNOOZE_LABELS[i],()->answer(r.optString("id"),"snooze",minutes));var lp=new LinearLayout.LayoutParams(0,ui.dp(52),1);if(!single)lp.setMargins(k==0?0:ui.dp(4),0,k==0?ui.dp(4):0,0);line.addView(b,lp);}
             screenContent.addView(line);ui.gap(screenContent,8);
         }
         ui.gap(screenContent,8);

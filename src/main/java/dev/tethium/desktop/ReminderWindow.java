@@ -16,8 +16,10 @@ import java.util.List;
  * The same window serves the desktop and Tethium Remote: both read the core's state.
  */
 final class ReminderWindow {
+    /** minutes 0: until tomorrow 12:00 on this computer's clock. */
     private record Snooze(String label,int minutes){}
-    private static final List<Snooze> SNOOZES=List.of(new Snooze("10 мин",10),new Snooze("1 час",60),new Snooze("2 часа",120),new Snooze("Сутки",1440));
+    private static final List<Snooze> SNOOZES=List.of(new Snooze("10 мин",10),new Snooze("1 час",60),new Snooze("2 часа",120),new Snooze("8 часов",480),new Snooze("12 часов",720),new Snooze("Сутки",1440),new Snooze("Завтра 12:00",0));
+    private static long tomorrowNoon(){return java.time.LocalDate.now().plusDays(1).atTime(12,0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();}
     private final JFrame owner;private final HostClient host;private final String device;
     private List<JsonNode> active=List.of();
     private final Set<String> busy=new HashSet<>(),answered=new HashSet<>(),announced=new HashSet<>();
@@ -63,12 +65,15 @@ final class ReminderWindow {
             panel.add(Box.createVerticalStrut(10));
             var text=new JLabel("<html><body style='width:440px;font-size:15pt'><b>"+Theme.escape(r.path("text").asText())+"</b></body></html>");text.setAlignmentX(0);panel.add(text);
             var meta=new JLabel(meta(r));meta.setForeground(Theme.MUTED);meta.setAlignmentX(0);panel.add(Box.createVerticalStrut(4));panel.add(meta);
+            // Two rows: seven snoozes and Done do not fit one line of the alert.
+            var first=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));first.setAlignmentX(0);first.setOpaque(false);
             var actions=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));actions.setAlignmentX(0);actions.setOpaque(false);
             boolean waiting=busy.contains(r.path("id").asText());
-            actions.add(new JLabel("Отложить:"));
-            for(var s:SNOOZES){var b=Theme.button(s.label(),"Напомнить снова через "+s.label(),()->answer(r,"snooze",s.minutes()));b.setEnabled(!waiting);actions.add(b);}
+            var label=new JLabel("Отложить:");first.add(label);actions.add(Box.createHorizontalStrut(label.getPreferredSize().width));
+            for(int i=0;i<SNOOZES.size();i++){var s=SNOOZES.get(i);var b=Theme.button(s.label(),s.minutes()==0?"Напомнить завтра в 12:00":"Напомнить снова через "+s.label(),()->answer(r,"snooze",s.minutes()));b.setEnabled(!waiting);(i<4?first:actions).add(b);}
+            panel.add(Box.createVerticalStrut(10));panel.add(first);panel.add(Box.createVerticalStrut(6));
             var done=Theme.button("Готово","Отметить сделанным и больше не напоминать",()->answer(r,"done",0));Theme.primary(done);done.setEnabled(!waiting);actions.add(Box.createHorizontalStrut(10));actions.add(done);
-            panel.add(Box.createVerticalStrut(10));panel.add(actions);
+            panel.add(actions);
         }
         var scroll=new JScrollPane(panel);scroll.setBorder(null);
         alert.setContentPane(scroll);alert.pack();
@@ -91,7 +96,7 @@ final class ReminderWindow {
 
     private void answer(JsonNode r,String action,int minutes){
         String id=r.path("id").asText();if(!busy.add(id))return;shown="";render(firing());
-        var body=Json.object("by",device,"at",System.currentTimeMillis(),"dueAt",r.path("dueAt").asLong());if(minutes>0)body.put("minutes",minutes);
+        var body=Json.object("by",device,"at",System.currentTimeMillis(),"dueAt",r.path("dueAt").asLong());if(minutes>0)body.put("minutes",minutes);else if(action.equals("snooze"))body.put("until",tomorrowNoon());
         Thread.ofVirtual().start(()->{
             try{host.post("/reminders/"+id+"/"+action,body);SwingUtilities.invokeLater(()->{busy.remove(id);if(!action.equals("remove"))answered.add(key(r));shown="";render(firing());});}
             catch(Exception e){SwingUtilities.invokeLater(()->{busy.remove(id);shown="";render(firing());JOptionPane.showMessageDialog(alert!=null?alert:owner,"Ответ не передан: "+e.getMessage(),"Напоминание",JOptionPane.WARNING_MESSAGE);});}

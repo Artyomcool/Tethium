@@ -10,12 +10,12 @@ import java.util.*;
 
 /**
  * Reminders the user asked for in a chat. The host keeps the time without a model: a reminder that is due stays active and is shown
- * on every client until the user picks one of five answers — snooze for 10 minutes, an hour, two hours, a day, or done.
+ * on every client until the user answers — snooze for 10 minutes, 1, 2, 8 or 12 hours, a day, until tomorrow 12:00, or done.
  * Its own table on its own connection, like the usage ledger, so an older core simply does not see it.
  */
 public final class Reminders implements AutoCloseable {
     /** The only snoozes there are, in minutes. */
-    public static final List<Integer> SNOOZE_MINUTES=List.of(10,60,120,1440);
+    public static final List<Integer> SNOOZE_MINUTES=List.of(10,60,120,480,720,1440);
     public static final int MAX_TEXT=500;
     private static final long MAX_AHEAD=400L*24*3600_000;
     private static final long KEEP_DONE=30L*24*3600_000;
@@ -71,14 +71,19 @@ public final class Reminders implements AutoCloseable {
      * expectedDue is the time the device answered for: when the reminder has moved since, another device already answered and this one is ignored.
      */
     public JsonNode snooze(String id,int minutes,long answeredAt,Long expectedDue,String by,long now)throws SQLException{
-        if(!SNOOZE_MINUTES.contains(minutes))throw new IllegalArgumentException("Отложить можно на 10 минут, час, два часа или сутки");
+        return snooze(id,minutes,0,answeredAt,expectedDue,by,now);
+    }
+    /** until: an exact time picked on the device (e.g. tomorrow at 12:00, in its own time zone) instead of minutes. */
+    public JsonNode snooze(String id,int minutes,long until,long answeredAt,Long expectedDue,String by,long now)throws SQLException{
+        if(until>0){if(until<now-60_000||until>now+8L*24*3600_000)throw new IllegalArgumentException("Отложить можно на время в ближайшую неделю");}
+        else if(!SNOOZE_MINUTES.contains(minutes))throw new IllegalArgumentException("Отложить можно на 10 минут, 1, 2, 8 или 12 часов, сутки или до заданного времени");
         JsonNode result;
         synchronized(lock){
             var current=find(id);
             if(current==null)return Json.object("ok",true,"ignored",true,"reason","removed");
             if(!current.path("state").asText().equals("active")||expectedDue!=null&&expectedDue!=current.path("dueAt").asLong())return Json.object("ok",true,"ignored",true,"reason","answered","reminder",row(id,now));
             long base=answeredAt<=0||answeredAt>now+300_000||answeredAt<now-2L*24*3600_000?now:answeredAt;
-            exec("UPDATE reminders SET due_at=?,snoozes=snoozes+1,fired_at=0,answered_at=?,answered_by=? WHERE id=?",base+minutes*60_000L,now,by==null?"":by,id);
+            exec("UPDATE reminders SET due_at=?,snoozes=snoozes+1,fired_at=0,answered_at=?,answered_by=? WHERE id=?",until>0?until:base+minutes*60_000L,now,by==null?"":by,id);
             result=Json.object("ok",true,"reminder",row(id,now));
         }
         changed.run();return result;
@@ -142,7 +147,7 @@ public final class Reminders implements AutoCloseable {
     public JsonNode answer(String id,String action,JsonNode body,long now)throws SQLException{
         String by=body.path("by").asText("");
         return switch(action){
-            case "snooze"->snooze(id,body.path("minutes").asInt(),body.path("at").asLong(0),body.hasNonNull("dueAt")?body.path("dueAt").asLong():null,by,now);
+            case "snooze"->snooze(id,body.path("minutes").asInt(),body.path("until").asLong(0),body.path("at").asLong(0),body.hasNonNull("dueAt")?body.path("dueAt").asLong():null,by,now);
             case "done"->done(id,by,now);
             case "remove"->remove(id);
             default->throw new IllegalArgumentException("Unknown endpoint");
