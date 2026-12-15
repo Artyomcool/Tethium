@@ -42,6 +42,7 @@ public final class ImageBilling {
     public synchronized JsonNode configure(JsonNode body) throws IOException {
         for (String key : List.of("apiKey", "adminKey", "model")) if (body.hasNonNull(key) && !body.path(key).asText().isBlank()) config.put(key, body.path(key).asText().strip());
         if (body.path("clearAdminKey").asBoolean()) config.remove("adminKey");
+        if (body.hasNonNull("backend")) { String b = body.path("backend").asText(); if (!List.of("auto", "api", "codex").contains(b)) throw new IllegalArgumentException("Источник: auto, api или codex"); config.put("backend", b); }
         if (body.has("monthlyLimit")) { double limit = body.path("monthlyLimit").asDouble(); if (limit < 0) throw new IllegalArgumentException("Лимит не может быть отрицательным"); config.put("monthlyLimit", limit); }
         save(); billingAt = 0; return state();
     }
@@ -50,7 +51,7 @@ public final class ImageBilling {
         return Json.object("configured", !config.path("apiKey").asText().isEmpty(), "adminKey", !config.path("adminKey").asText().isEmpty(),
                 "model", config.path("model").asText(DEFAULT_MODEL), "month", month, "limit", config.path("monthlyLimit").asDouble(0),
                 "local", round(local), "billing", billingMonth.equals(month) && billing >= 0 ? round(billing) : null, "billingAt", billingAt, "billingError", billingError,
-                "spent", round(spent(month, local)), "reserved", round(reserved.values().stream().mapToDouble(Double::doubleValue).sum()), "images", count(month));
+                "spent", round(spent(month, local)), "reserved", round(reserved.values().stream().mapToDouble(Double::doubleValue).sum()), "images", count(month), "backend", backend());
     }
     private double spent(String month, double local) { return Math.max(local, billingMonth.equals(month) && billing >= 0 ? billing : 0); }
     private double local(String month) { try { return store.imageSpend(monthStart(month)); } catch (Exception e) { return 0; } }
@@ -67,7 +68,23 @@ public final class ImageBilling {
         return Math.max(1, n) * perImage * area + 0.02;
     }
 
-    /** Before a call: checks the limit with this call's upper bound held back and hands the key to the calling command. */
+    /** Where images come from: "auto" — Codex's own generator while its quota lasts, then the API; "api"; "codex". */
+    public synchronized String backend() { return config.path("backend").asText("auto"); }
+    /**
+     * Before a call: picks the source. Codex costs no money (it spends the Codex plan quota) and is run by the calling command
+     * itself; the API path checks the limit with this call's upper bound held back and hands the key over.
+     */
+    public synchronized JsonNode reserve(String session, JsonNode args, boolean codexAvailable, List<String> codexCommand) {
+        String backend = backend();
+        boolean codex = !args.path("forceApi").asBoolean() && (backend.equals("codex") || backend.equals("auto") && codexAvailable && !codexCommand.isEmpty());
+        if (backend.equals("codex") && (!codexAvailable || codexCommand.isEmpty())) throw new IllegalStateException("Источник изображений — только Codex, а его квота сейчас исчерпана или Codex недоступен");
+        if (codex) {
+            String id = UUID.randomUUID().toString(); reserved.put(id, 0.0);
+            return Json.object("reservation", id, "backend", "codex", "codex", codexCommand, "fallback", backend.equals("auto"));
+        }
+        return reserve(session, args);
+    }
+    /** Before an API call: checks the limit with this call's upper bound held back and hands the key to the calling command. */
     public synchronized JsonNode reserve(String session, JsonNode args) {
         String key = config.path("apiKey").asText();
         if (key.isEmpty()) throw new IllegalStateException("Ключ GPT Image API не задан: его вводит пользователь в Tethium (панель квот → Изображения)");
@@ -86,8 +103,9 @@ public final class ImageBilling {
         Double held = reserved.remove(args.path("reservation").asText());
         if (held == null) throw new IllegalArgumentException("Неизвестный запрос на изображение");
         if (args.path("failed").asBoolean() && !args.has("usage")) return Json.object("cost", 0);
-        var usage = args.path("usage"); boolean estimated = !usage.has("output_tokens");
-        double cost = estimated ? held : cost(usage);
+        var usage = args.path("usage"); boolean viaCodex = args.path("backend").asText().equals("codex");
+        boolean estimated = !viaCodex && !usage.has("output_tokens");
+        double cost = viaCodex ? 0 : estimated ? held : cost(usage);
         store.recordImage(System.currentTimeMillis(), projectId, session, args.path("model").asText(), args.path("size").asText(), args.path("quality").asText(), args.path("count").asInt(1), cost, estimated, args.path("path").asText(), args.path("prompt").asText());
         String month = month(System.currentTimeMillis());
         return Json.object("cost", round(cost), "estimated", estimated, "spent", round(spent(month, local(month))), "limit", config.path("monthlyLimit").asDouble(0));

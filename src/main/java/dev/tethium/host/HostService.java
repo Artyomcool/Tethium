@@ -541,6 +541,16 @@ public final class HostService implements AutoCloseable {
         }
         return result;
     }
+    /** Codex's own image generator may be used while the Codex plan has quota left (above 3%, no limit reached). */
+    private boolean codexImageQuota(){
+        for(var bucket:quota.snapshot().path("buckets"))if(bucket.path("id").asText().equals("codex")){
+            if(bucket.path("limitReached").isTextual())return false;
+            for(var w:bucket.path("windows"))if(w.path("remainingPercent").asInt(0)<=3)return false;
+            return bucket.path("windows").size()>0;
+        }
+        return false;
+    }
+    private List<String> codexCommand(){var codex=adapters.get(AgentAdapter.Provider.CODEX);return codex==null?List.of():codex.executable();}
     private JsonNode quotaState(){
         var value=(com.fasterxml.jackson.databind.node.ObjectNode)quota.snapshot().deepCopy();
         value.set("authLogin",claudeLogin==null?Json.object("available",false):claudeLogin.snapshot());return value;
@@ -1047,7 +1057,7 @@ public final class HostService implements AutoCloseable {
                     case "image_reserve" -> {
                         Path out=Path.of(args.path("path").asText()).toAbsolutePath().normalize();Path root=projectRoot(source.projectId());
                         if(!out.startsWith(root)&&!out.startsWith(source.directory().toAbsolutePath().normalize()))throw new IllegalArgumentException("Сохраняйте изображения внутри проекта: "+root);
-                        response = images.reserve(caller, args);
+                        response = images.reserve(caller, args, codexImageQuota(), codexCommand());
                     }
                     case "image_record" -> { response = images.record(source.projectId(), caller, args); bump(); }
                     case "app_publish" -> { var published=dev.tethium.mobile.ApkPublisher.publish(projectRoot(source.projectId()),source.directory().resolve(args.path("path").asText()),args.path("title").asText()); response=published; if(mobile!=null) mobile.pushAppLater(published.path("packageName").asText(),published.path("versionCode").asLong()); }

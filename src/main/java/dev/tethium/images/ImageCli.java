@@ -52,7 +52,29 @@ public final class ImageCli {
         var images = args.getOrDefault("image", List.of()).stream().map(p -> Path.of(p).toAbsolutePath().normalize()).toList();
         for (var p : images) if (!Files.isRegularFile(p)) throw new IllegalArgumentException("Нет файла " + p);
 
-        var reservation = tool(url, auth, "image_reserve", Json.object("size", size, "quality", quality, "n", n, "model", Objects.toString(one(args, "model"), ""), "path", out.toString()));
+        var ask = Json.object("size", size, "quality", quality, "n", n, "model", Objects.toString(one(args, "model"), ""), "path", out.toString());
+        var reservation = tool(url, auth, "image_reserve", ask);
+        if (reservation.path("backend").asText().equals("codex")) {
+            String cid = reservation.path("reservation").asText();
+            try {
+                var command = new ArrayList<String>(); reservation.path("codex").forEach(c -> command.add(c.asText()));
+                var saved = CodexImages.generate(command, prompt, images, out, n, size, background);
+                var record = tool(url, auth, "image_record", Json.object("reservation", cid, "backend", "codex", "model", "codex", "size", size, "quality", quality, "count", saved.size(), "path", String.join("\n", saved), "prompt", prompt));
+                for (String path : saved) {
+                    var meta = Json.object("prompt", prompt, "model", "codex", "source", "codex", "size", size, "background", Objects.toString(background, "auto"), "references", images.stream().map(Path::toString).toList(), "costUsd", 0, "createdAt", java.time.Instant.now().toString());
+                    Files.writeString(sibling(Path.of(path), ".prompt.json", true), Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(meta), StandardCharsets.UTF_8);
+                }
+                for (String path : saved) System.out.println(path);
+                System.out.printf(Locale.ROOT, "source Codex (plan quota, no API cost) · API month $%.2f of $%.2f%n", record.path("spent").asDouble(), record.path("limit").asDouble());
+                return 0;
+            } catch (Exception codexFailed) {
+                tool(url, auth, "image_record", Json.object("reservation", cid, "failed", true));
+                if (!reservation.path("fallback").asBoolean()) throw codexFailed;
+                System.err.println("tethium-image: Codex не сгенерировал (" + Objects.toString(codexFailed.getMessage(), codexFailed.toString()) + "), беру GPT Image API");
+                ((ObjectNode) ask).put("forceApi", true);
+                reservation = tool(url, auth, "image_reserve", ask);
+            }
+        }
         String id = reservation.path("reservation").asText(), model = reservation.path("model").asText();
         JsonNode response; HttpResponse<String> raw;
         try {

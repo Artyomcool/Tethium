@@ -138,7 +138,9 @@ final class QuotaPanel extends JPanel {
         if(!images.path("billing").isNull()&&images.has("billing"))tip.append(String.format(java.util.Locale.ROOT,"<br>Биллинг OpenAI: $%.2f",images.path("billing").asDouble()));
         else if(images.path("adminKey").asBoolean())tip.append("<br>Биллинг OpenAI: ").append(images.path("billingError").asText("ещё не прочитан"));
         else tip.append("<br>Биллинг OpenAI не подключён: нужен admin-ключ");
-        tip.append("<br>Модель: ").append(images.path("model").asText()).append("<br>Нажмите, чтобы изменить ключ или лимит</html>");
+        String backend=images.path("backend").asText("auto");
+        tip.append("<br>Источник: ").append(backend.equals("codex")?"только Codex":backend.equals("api")?"только GPT Image API":"Codex, пока есть квота, потом API");
+        tip.append("<br>Модель API: ").append(images.path("model").asText()).append("<br>Нажмите, чтобы изменить ключ, лимит или источник</html>");
         line.setToolTipText(tip.toString());line.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         line.addMouseListener(new java.awt.event.MouseAdapter(){public void mouseClicked(java.awt.event.MouseEvent e){imagesAction.run();}});
         var c=cell(0,row,1);c.gridwidth=3;windows.add(line,c);

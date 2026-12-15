@@ -1105,10 +1105,15 @@ public final class WorkspaceFrame extends JFrame {
         form.add(new JLabel("Admin-ключ для биллинга"+(images!=null&&images.path("adminKey").asBoolean()?" (задан)":"")+":"));form.add(admin);
         form.add(new JLabel("Лимит в месяц, $:"));form.add(limit);
         form.add(new JLabel("Модель по умолчанию:"));form.add(model);
+        // The one global switch for where every session's images come from.
+        String[] sources={"auto","api","codex"};
+        var source=new JComboBox<>(new String[]{"Codex, пока есть квота, потом API","Только GPT Image API","Только Codex"});
+        source.setSelectedIndex(Math.max(0,List.of(sources).indexOf(images==null?"auto":images.path("backend").asText("auto"))));
+        form.add(new JLabel("Источник изображений:"));form.add(source);
         var text=new JLabel("<html><div style='width:360px'>Пустое поле ключа оставляет сохранённый. Сессии генерируют изображения только командой tethium-image; встроенная генерация Codex выключена. Когда расход за календарный месяц (UTC) дойдёт до лимита, генерация остановится. Admin-ключ нужен, чтобы сверять расход с биллингом OpenAI: учитывается больший из двух.</div></html>");
         text.setForeground(Theme.MUTED);var content=new JPanel(new BorderLayout(0,10));content.add(form,BorderLayout.NORTH);content.add(text);
         if(JOptionPane.showConfirmDialog(this,content,"Изображения GPT",JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
-        var body=Json.object("monthlyLimit",((Number)limit.getValue()).doubleValue(),"model",model.getText().strip());
+        var body=Json.object("monthlyLimit",((Number)limit.getValue()).doubleValue(),"model",model.getText().strip(),"backend",sources[source.getSelectedIndex()]);
         if(key.getPassword().length>0)((com.fasterxml.jackson.databind.node.ObjectNode)body).put("apiKey",new String(key.getPassword()));
         if(admin.getPassword().length>0)((com.fasterxml.jackson.databind.node.ObjectNode)body).put("adminKey",new String(admin.getPassword()));
         action(()->host.post("/images/config",body));
