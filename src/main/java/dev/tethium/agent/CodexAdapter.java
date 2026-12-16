@@ -55,8 +55,9 @@ public final class CodexAdapter implements AgentAdapter {
     private JsonProcess openProcess(Request request) throws Exception {
         var command = new ArrayList<>(executable);
         command.addAll(List.of("app-server", "--listen", "stdio://"));
-        // Images come only from the GPT Image API through tethium-image; Codex's own generator is switched off for every run.
-        command.addAll(List.of("-c", "features.image_generation=false"));
+        // The user's image source setting decides: with Codex allowed (auto/codex) sessions use its generator directly,
+        // with "API only" it is switched off and images come only through tethium-image.
+        command.addAll(List.of("-c", "features.image_generation=" + dev.tethium.images.ImageBilling.codexDirectAllowed(dev.tethium.host.AppPaths.data())));
         var environment = new HashMap<String, String>();
         if (request.toolsUrl() != null) {
             command.addAll(List.of("-c", "mcp_servers.tethium.url=" + request.toolsUrl(),

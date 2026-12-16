@@ -68,6 +68,11 @@ public final class ImageBilling {
         return Math.max(1, n) * perImage * area + 0.02;
     }
 
+    /** Whether Codex sessions may use Codex's own image generator directly: every source setting but "API only". */
+    public static boolean codexDirectAllowed(Path data) {
+        try { var f = data.resolve("images.json"); return !Files.isRegularFile(f) || !Json.MAPPER.readTree(f.toFile()).path("backend").asText("auto").equals("api"); }
+        catch (Exception e) { return true; }
+    }
     /** Where images come from: "auto" — Codex's own generator while its quota lasts, then the API; "api"; "codex". */
     public synchronized String backend() { return config.path("backend").asText("auto"); }
     /**

@@ -19,7 +19,8 @@ public final class ImageCli {
                             [--background transparent|opaque|auto] [--format png|webp|jpeg] [--n 1..4] [--model gpt-image-...]
                             [--image ref.png ...] [--mask mask.png] [--prompt-file prompt.txt]
               tethium-image --usage          this month's spend and limit
-            --image switches to editing: the listed images are references/inputs (up to 16). With --n above 1 files get -1, -2 ... suffixes.
+            --image switches to editing: the listed images are references/inputs (up to 16), as --image a.png b.png or --image a.png --image b.png.
+            With --n above 1 files get -1, -2 ... suffixes. The source (Codex's generator while its quota lasts, or the API) is the user's global setting.
             Next to each image a <name>.prompt.json keeps the prompt, parameters and cost. Sizes: edges multiples of 16.
             """;
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
@@ -35,7 +36,10 @@ public final class ImageCli {
             if (a.equals("-h") || a.equals("--help")) { System.out.print(HELP); return 0; }
             if (a.equals("--usage")) { args.put("usage", List.of()); continue; }
             if (!a.startsWith("--") || i + 1 >= argv.length) throw new IllegalArgumentException("Неверный аргумент " + a + "\n" + HELP);
-            args.computeIfAbsent(a.substring(2), k -> new ArrayList<>()).add(argv[++i]);
+            var values = args.computeIfAbsent(a.substring(2), k -> new ArrayList<>());
+            values.add(argv[++i]);
+            // --image takes several files in a row as well as repeated: --image a.png b.png
+            if (a.equals("--image")) while (i + 1 < argv.length && !argv[i + 1].startsWith("--")) values.add(argv[++i]);
         }
         String url = System.getenv("TETHIUM_TOOLS_URL"), auth = System.getenv("TETHIUM_TOOLS_AUTH");
         if (url == null || auth == null) throw new IllegalStateException("Запускайте из сессии Tethium: нет TETHIUM_TOOLS_URL/TETHIUM_TOOLS_AUTH");
