@@ -173,7 +173,15 @@ public final class CodexAdapter implements AgentAdapter {
                     else workStarted = true;
                 }
                 if (event.startsWith("item/") && !event.equals("item/started") && !event.equals("item/completed")) workStarted = true;
-                if (event.equals("turn/diff/updated")) workStarted = true;
+                if (event.equals("turn/diff/updated")) {
+                    // Codex resends the whole cumulative diff of the turn after every edit (15 MB at a time on long turns):
+                    // journaled as is it grew a run's journal to 28 GB. Nothing reads it; keep only its size.
+                    workStarted = true;
+                    var light = message.deepCopy(); String diff = payload.path("diff").asText("");
+                    if (light.path("params") instanceof com.fasterxml.jackson.databind.node.ObjectNode p) { p.remove("diff"); p.put("diffChars", diff.length()); }
+                    events.accept(new Event(event, "", light));
+                    continue;
+                }
                 if (event.equals("item/agentMessage/delta")) {
                     workStarted = true;
                     String item = payload.path("itemId").asText();

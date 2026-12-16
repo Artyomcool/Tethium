@@ -95,6 +95,8 @@ final class Ui {
                 case "check"->path(c,4,12,10,18,21,6);
                 case "refresh"->{c.drawArc(4,4,20,20,40,290,false,p);path(c,20,3,20,9,14,9);}
                 case "edit"->{path(c,4,16,16,4,20,8,8,20,4,20,4,16);path(c,13,7,17,11);}
+                case "save"->{path(c,12,3,12,15);path(c,7,10,12,15,17,10);path(c,4,17,4,21,20,21,20,17);}
+                case "share"->{c.drawCircle(18,5,2.5f,p);c.drawCircle(6,12,2.5f,p);c.drawCircle(18,19,2.5f,p);path(c,8.2f,10.8f,15.8f,6.2f);path(c,8.2f,13.2f,15.8f,17.8f);}
                 default->c.drawCircle(12,12,8,p);
             }c.restore();}
         public void setAlpha(int alpha){p.setAlpha(alpha);}public void setColorFilter(ColorFilter f){p.setColorFilter(f);}public int getOpacity(){return PixelFormat.TRANSLUCENT;}

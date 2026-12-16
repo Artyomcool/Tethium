@@ -529,7 +529,8 @@ public final class MainActivity extends Activity {
     private void loadImage(String link,java.util.function.Consumer<java.io.File> done){
         fetchImage(link,connection!=null&&connection.remote(),false,done);
     }
-    private void openImage(String link,java.io.File preview){if(connection==null||!connection.remote()){ImagePreview.show(this,ui,preview);return;}fetchImage(link,false,true,file->ImagePreview.show(this,ui,file));}
+    // Saving and sharing take the full original from the laptop; the preview shown at home may be a reduced copy.
+    private void openImage(String link,java.io.File preview){if(connection==null||!connection.remote()){ImagePreview.show(this,ui,preview,done->{if(connection==null)done.accept(preview);else fetchImage(link,false,true,done);});return;}fetchImage(link,false,true,file->ImagePreview.show(this,ui,file));}
     private void fetchImage(String link,boolean thumbnail,boolean approved,java.util.function.Consumer<java.io.File> done){
         String id=selected,key=id+"|"+link+(thumbnail?"|thumb":"|full");var c=connection;var known=images.get(key);
         if(known!=null&&known.isFile()){done.accept(known);return;}
