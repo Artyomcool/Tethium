@@ -33,6 +33,10 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     private Path current;
     private String shownSignature;
     private java.net.URI pendingUrl;
+    /** The page shown in the embedded browser, served by this machine while it is open; null for images and other views. */
+    private volatile java.net.URI pageUrl;
+    /** Opens the shown HTML page in the system browser (Chrome when it is the default). */
+    public boolean openPageOutside(){var url=pageUrl;if(url==null||browser==null)return false;OpenOutside.browse(url,null);return true;}
     private volatile String allowedBase = "about:blank";
     private final java.util.Set<CefBrowser> createdBrowsers=new java.util.HashSet<>();
     private final java.util.Set<CefBrowser> closingBrowsers=new java.util.HashSet<>();
@@ -87,7 +91,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     private void detach(){if(attached()){removeAll();revalidate();repaint();}}
     public void showNotice(String text){clear();message(text);}
     /** An image fetched from the laptop, shown like a local one: no browser is needed for it. */
-    public void showImage(java.awt.image.BufferedImage image){if(closed)return;remoteUrl=null;current=null;shownSignature=null;cancelPending();dropDocument();generation.incrementAndGet();detach();imagePanel=new ImagePanel(image);removeAll();add(imagePanel);revalidate();repaint();}
+    public void showImage(java.awt.image.BufferedImage image){if(closed)return;pageUrl=null;remoteUrl=null;current=null;shownSignature=null;cancelPending();dropDocument();generation.incrementAndGet();detach();imagePanel=new ImagePanel(image);removeAll();add(imagePanel);revalidate();repaint();}
     private static String signature(Path path){try{var attributes=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class);return path+"|"+attributes.size()+"|"+attributes.lastModifiedTime().toMillis();}catch(Exception e){return path+"|missing";}}
     /** Initializes Chromium and opens a blank page in the background so the first document appears without the startup cost. */
     public void warmUp(){
@@ -111,6 +115,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     }
     private void load(Path path) {
         if (closed) return;
+        pageUrl = null;
         boolean sameDocument=documentPanel!=null&&path.toString().equals(documentKey)&&showing(documentPanel);
         remoteUrl=null;cancelPending();if(!sameDocument)dropDocument(); current = path; shownSignature = signature(path); imagePanel = null; rendererRecoveries=0; long expected = generation.incrementAndGet();
         if (!sameDocument && (browser == null || !attached())) message("Открываем " + path.getFileName() + "…");
@@ -196,6 +201,11 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
             return true;
         }catch(Exception failure){return false;}
     }
+    /** An outside http(s) page from the embedded browser: opened by the system browser, off the browser's own thread. */
+    private static void openWeb(String url){
+        if(url==null||!(url.startsWith("http://")||url.startsWith("https://")))return;
+        try{OpenOutside.browse(java.net.URI.create(url),null);}catch(IllegalArgumentException malformed){}
+    }
     private static boolean openOutside(java.net.URI url){
         try{if(java.awt.Desktop.isDesktopSupported()&&java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)){java.awt.Desktop.getDesktop().browse(url);return true;}}catch(Exception ignored){}
         try{new ProcessBuilder("xdg-open",url.toString()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();return true;}catch(Exception ignored){return false;}
@@ -273,7 +283,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
                 pendingResources=null;
                 if(closed||generation.get()!=expected){if(resources!=null)resources.close();return;}
                 if(server!=null&&server!=resources){server.close();}
-                server = resources; allowedBase = allowed;
+                server = resources; allowedBase = allowed; pageUrl = url;
                 // A navigation issued before the native browser exists is dropped by JCEF; keep it until onAfterCreated.
                 if(browser==null)createBrowser(url);else if(!createdBrowsers.contains(browser))pendingUrl=url;else{pendingUrl=null;browser.loadURL(url.toString());}
                 attach();
@@ -296,6 +306,12 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
             }
         });
         client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter(){
+            // target=_blank and window.open: no popup windows; an outside page goes to the system browser, our own opens here.
+            @Override public boolean onBeforePopup(CefBrowser b,CefFrame f,String target,String frameName){
+                if(target!=null&&target.startsWith(allowedBase))SwingUtilities.invokeLater(()->{if(!closed&&browser==b)b.loadURL(target);});
+                else openWeb(target);
+                return true;
+            }
             @Override public void onAfterCreated(CefBrowser b){SwingUtilities.invokeLater(()->{
                 createdBrowsers.add(b);
                 if(closed||browser!=b){b.close(true);return;}
@@ -319,7 +335,10 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
         });
         client.addRequestHandler(new CefRequestHandlerAdapter() {
             @Override public boolean onBeforeBrowse(CefBrowser b, CefFrame f, CefRequest r, boolean gesture, boolean redirect) {
-                return !r.getURL().startsWith(allowedBase) && !r.getURL().equals("about:blank");
+                if (r.getURL().startsWith(allowedBase) || r.getURL().equals("about:blank")) return false;
+                // A clicked link to an outside page used to be silently cancelled: it opens in the system browser instead.
+                if (gesture && f != null && f.isMain()) openWeb(r.getURL());
+                return true;
             }
             @Override public void onRenderProcessTerminated(CefBrowser b,TerminationStatus status,int code,String detail){
                 SwingUtilities.invokeLater(()->{
@@ -363,7 +382,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     public void actualImageSize() { if (imagePanel != null) imagePanel.actualSize(); }
     /** Forgets the current document but keeps the warm browser for the next one. */
     public void clear() {
-        current = null; shownSignature = null; pendingUrl = null; remoteUrl=null; imagePanel = null;cancelPending(); generation.incrementAndGet(); detach(); message("Изображения и HTML от агента");
+        current = null; shownSignature = null; pendingUrl = null; pageUrl = null; remoteUrl=null; imagePanel = null;cancelPending(); generation.incrementAndGet(); detach(); message("Изображения и HTML от агента");
     }
     private void disposeBrowser() {
         if (browser != null) {

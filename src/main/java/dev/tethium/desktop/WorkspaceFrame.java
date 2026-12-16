@@ -491,7 +491,9 @@ public final class WorkspaceFrame extends JFrame {
         fitPreview.setIcon(Theme.icon("preview-fit")); actualPreview.setIcon(Theme.icon("preview-actual-size")); fitPreview.setVisible(false); actualPreview.setVisible(false); pvActions.add(fitPreview); pvActions.add(actualPreview);
         expandPreview.setIcon(Theme.previewIcon(true)); Theme.toolbar(expandPreview); expandPreview.setName("artifact.fullscreen"); expandPreview.getAccessibleContext().setAccessibleName("На весь экран"); pvActions.add(expandPreview); getBuild.setVisible(host.remote());runBuild.setVisible(false);pvActions.add(getBuild);pvActions.add(runBuild);
         var reload = Theme.iconButton("refresh", "Обновить результат", viewer::reload);
-        pvActions.add(pinPreview);pvActions.add(reload); pvActions.add(closePreview); previewBar.add(pvActions, BorderLayout.EAST);
+        var outside = Theme.button("В браузере", "Открыть эту HTML-страницу во внешнем браузере (Chrome, если он браузер по умолчанию)", () -> { if (!viewer.openPageOutside()) JOptionPane.showMessageDialog(this, "Во внешнем браузере открываются HTML-страницы, показанные здесь.", "В браузере", JOptionPane.INFORMATION_MESSAGE); });
+        Theme.toolbar(outside); outside.setName("artifact.browser");
+        pvActions.add(outside);pvActions.add(pinPreview);pvActions.add(reload); pvActions.add(closePreview); previewBar.add(pvActions, BorderLayout.EAST);
         preview.setMinimumSize(new Dimension(270, 0));
         preview.add(previewBar, BorderLayout.NORTH); preview.add(viewer);
         viewer.onExpand(this::enterFullScreen); viewer.onEscape(this::exitFullScreen);
