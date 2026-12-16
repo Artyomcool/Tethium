@@ -15,7 +15,9 @@ import java.util.function.Consumer;
 final class ImagePreview {
     static void show(Activity activity,Ui ui,File file){show(activity,ui,file,done->done.accept(file));}
     /** original: gets the full-size file (the shown one may be a reduced preview) for saving and sharing. */
-    static void show(Activity activity,Ui ui,File file,Consumer<Consumer<File>> original){
+    static void show(Activity activity,Ui ui,File file,Consumer<Consumer<File>> original){show(activity,ui,file,original,null);}
+    /** closed: runs when the user closes the viewer (not when the screen turns and the activity is rebuilt). */
+    static void show(Activity activity,Ui ui,File file,Consumer<Consumer<File>> original,Runnable closed){
         var options=new BitmapFactory.Options();options.inSampleSize=2;
         var bitmap=BitmapFactory.decodeFile(file.toString(),options);if(bitmap==null)return;
         var dialog=new Dialog(activity,R.style.TethiumTheme);var outer=ui.col();outer.setBackgroundColor(Ui.BG);
@@ -24,7 +26,7 @@ final class ImagePreview {
         head.addView(ui.icon("share","Поделиться",()->original.accept(full->save(activity,full,true))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));
         head.addView(ui.icon("close","Закрыть изображение",dialog::dismiss),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));outer.addView(head);
         var image=new Zoom(activity,bitmap);outer.addView(image,new LinearLayout.LayoutParams(-1,0,1));dialog.setContentView(outer);dialog.show();dialog.getWindow().setLayout(-1,-1);ui.inset(outer);
-        dialog.setOnDismissListener(d->{image.setImageDrawable(null);bitmap.recycle();});
+        dialog.setOnDismissListener(d->{image.setImageDrawable(null);bitmap.recycle();if(closed!=null&&!activity.isChangingConfigurations())closed.run();});
     }
     /** Copies the file into Pictures/Tethium through MediaStore (no storage permission on Android 10+), then shares it if asked. */
     private static void save(Activity activity,File file,boolean share){
