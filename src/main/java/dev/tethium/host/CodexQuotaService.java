@@ -74,7 +74,7 @@ public final class CodexQuotaService implements AutoCloseable {
                         boolean auth=authenticationRequired(e);
                         // A stale access token keeps the last known numbers: the login itself is still valid.
                         boolean stale=e instanceof ClaudeAccountClient.StaleTokenException;
-                        synchronized (this) { if (!closed) {claudeAuthRequired=auth;claudeError=auth?"Claude: нужна авторизация":stale?"":"Не удалось получить квоту Claude: " + Objects.toString(e.getMessage(), e.toString());} }
+                        synchronized (this) { if (!closed) {claudeAuthRequired=auth;claudeError=auth?"Claude: нужна авторизация":stale?(claudeBuckets.isEmpty()?Objects.toString(e.getMessage(),""):""):"Не удалось получить квоту Claude: " + Objects.toString(e.getMessage(), e.toString());} }
                     }
                 }
                 // A failed source keeps its last values and its stale timestamp; only a fresh answer moves the clock.
