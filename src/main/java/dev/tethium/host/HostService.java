@@ -1078,8 +1078,9 @@ public final class HostService implements AutoCloseable {
                         store.directory(caller, target); response = Json.object("directory", target.toString(), "applies", "next run");
                     }
                     case "session_spawn" -> {
-                        long count = store.list(source.projectId()).stream().filter(s -> Objects.equals(s.parentId(), caller)).count();
-                        if (count >= 20) throw new IllegalStateException("У сессии уже 20 подсессий");
+                        // Archived children do not count: the limit is on sessions that are actually in use.
+                        long count = store.list(source.projectId()).stream().filter(s -> Objects.equals(s.parentId(), caller) && s.active()).count();
+                        if (count >= 20) throw new IllegalStateException("У сессии уже 20 активных подсессий; заархивируйте ненужные");
                         String prompt = args.path("prompt").asText(); if (prompt.isBlank()) throw new IllegalArgumentException("Укажите поручение");
                         var child = store.create(source.projectId(), caller, args.path("title").asText("Подсессия"), source.directory());
                         var parentJob=store.runningJob(caller);var prefs = parentJob==null?store.preferences(caller):store.executionPreferences(caller,parentJob.id()); store.preferences(child.id(), prefs.path("model").asText(null), prefs.path("access").asText(), prefs.path("reasoningEffort").asText(null),prefs.path("provider").asText(null));
