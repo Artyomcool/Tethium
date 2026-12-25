@@ -8,7 +8,7 @@ import java.awt.Color;
 final class DiffColors {
     private DiffColors() {}
     private static final Color CODE = new Color(0xd1dafa);
-    static final Color ADDED = new Color(0x1f3a2a), REMOVED = new Color(0x45262b);
+    static final Color ADDED = new Color(0x1f3a2a), REMOVED = new Color(0x45262b), ADDED_WORD = new Color(0x2f6e49), REMOVED_WORD = new Color(0x7d3740);
     interface Run { void run(int from, int to, Color text, Color back); }
 
     /** Pieces of the text with one look each, in order; the colours may reach beyond a shortened text. */
@@ -18,12 +18,16 @@ final class DiffColors {
             int from = colors.get(i).asInt(), to = Math.min(length, from + colors.get(i + 1).asInt()); byte kind = (byte) colors.get(i + 2).asInt();
             if (from < 0 || from >= to) continue;
             if (kind == DiffText.ADDED || kind == DiffText.REMOVED) { java.util.Arrays.fill(back, from, to, kind); fore[from] = kind; }
+            else if (kind == DiffText.ADDED_WORD || kind == DiffText.REMOVED_WORD) java.util.Arrays.fill(back, from, to, kind);
             else java.util.Arrays.fill(fore, from, to, kind);
         }
         for (int from = 0; from < length; ) {
             int to = from + 1; while (to < length && fore[to] == fore[from] && back[to] == back[from]) to++;
-            run.run(from, to, text(fore[from]), back[from] == DiffText.ADDED ? ADDED : back[from] == DiffText.REMOVED ? REMOVED : null); from = to;
+            run.run(from, to, text(fore[from]), back(back[from])); from = to;
         }
+    }
+    private static Color back(int kind) {
+        return switch (kind) { case DiffText.ADDED -> ADDED; case DiffText.REMOVED -> REMOVED; case DiffText.ADDED_WORD -> ADDED_WORD; case DiffText.REMOVED_WORD -> REMOVED_WORD; default -> null; };
     }
     static Color text(int kind) {
         return switch (kind) {
@@ -38,7 +42,10 @@ final class DiffColors {
         runs(shown, colors, (from, to, text, back) -> {
             for (int at = from; at <= to; ) {
                 int end = shown.indexOf('\n', at); boolean breaks = end >= 0 && end < to; if (!breaks) end = to;
-                if (end > at) { line.append("<span style='color:").append(Theme.hex(text)).append("'>").append(Theme.escape(shown.substring(at, end))).append("</span>"); side[0] = back; }
+                if (end > at) {
+                    line.append("<span style='color:").append(Theme.hex(text)); if (back == ADDED_WORD || back == REMOVED_WORD) line.append(";background-color:").append(Theme.hex(back));
+                    line.append("'>").append(Theme.escape(shown.substring(at, end))).append("</span>"); if (side[0] == null) side[0] = back; // the sign comes first and has the look of its line
+                }
                 if (!breaks) break;
                 endLine(out, line, side); at = end + 1;
             }

@@ -1,6 +1,6 @@
 package dev.tethium.desktop;
 
-import dev.tethium.core.DiffText;
+import dev.tethium.core.LineDiff;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.*;
@@ -17,7 +17,7 @@ import javax.swing.*;
 /** Paints a DiffModel in two columns or one. Only what is on the screen is painted, so a file of a hundred thousand lines scrolls freely. */
 final class DiffCanvas extends JComponent implements Scrollable {
     private static final int CONTEXT = 3, STEP = 20, PAD = 8;
-    private static final Color ADDED_WORD = new Color(0x2f6e49), REMOVED_WORD = new Color(0x7d3740), FILLER = new Color(0x1e1f22), GAP = new Color(0x262a33), GAP_HOVER = new Color(0x313747),
+    private static final Color FILLER = new Color(0x1e1f22), GAP = new Color(0x262a33), GAP_HOVER = new Color(0x313747),
             SELECTION = new Color(0x3f5a8f), FOUND = new Color(0x6b5a1e), FOUND_NOW = new Color(0xa8842a);
     private static final Map<?, ?> SMOOTH = (Map<?, ?>) Toolkit.getDefaultToolkit().getDesktopProperty("awt.font.desktophints");
     private enum Kind { SAME, PAIR, OLD, NEW, GAP, BREAK }
@@ -50,7 +50,7 @@ final class DiffCanvas extends JComponent implements Scrollable {
                 if (e.isShiftDown() && anchor != null && side == selectionSide) caret = place;
                 else { selectionSide = side; anchor = caret = place; }
                 String text = text(place.line, side);
-                if (e.getClickCount() == 2 && text != null) { int from = Math.min(place.column, text.length()), to = from; while (from > 0 && DiffModel.word(text.charAt(from - 1))) from--; while (to < text.length() && DiffModel.word(text.charAt(to))) to++; anchor = new Place(place.line, from); caret = new Place(place.line, to); }
+                if (e.getClickCount() == 2 && text != null) { int from = Math.min(place.column, text.length()), to = from; while (from > 0 && LineDiff.word(text.charAt(from - 1))) from--; while (to < text.length() && LineDiff.word(text.charAt(to))) to++; anchor = new Place(place.line, from); caret = new Place(place.line, to); }
                 if (e.getClickCount() >= 3 && text != null) { anchor = new Place(place.line, 0); caret = new Place(place.line, text.length()); }
                 repaint();
             }
@@ -178,10 +178,10 @@ final class DiffCanvas extends JComponent implements Scrollable {
     /** The nearest less indented line above the folded part's end: usually the method or class the next lines belong to. */
     private String heading(Line gap) {
         if (gap.to >= model.rows.size() || !model.whole) return ""; int indent = -1;
-        for (int row = gap.to; row < Math.min(model.rows.size(), gap.to + 8) && indent < 0; row++) { var r = model.rows.get(row); if (r.right() >= 0 && !model.right.text.get(r.right()).isBlank()) indent = DiffModel.indent(model.right.text.get(r.right())); }
+        for (int row = gap.to; row < Math.min(model.rows.size(), gap.to + 8) && indent < 0; row++) { var r = model.rows.get(row); if (r.right() >= 0 && !model.right.text.get(r.right()).isBlank()) indent = LineDiff.indent(model.right.text.get(r.right())); }
         for (int row = gap.to - 1; row >= Math.max(0, gap.to - 3000) && indent > 0; row--) {
             var r = model.rows.get(row); if (r.right() < 0) continue; String text = model.right.text.get(r.right()); String line = text.strip();
-            if (line.length() > 3 && DiffModel.indent(text) < indent && Character.isLetter(line.charAt(0)) && !line.startsWith("else")) return row < gap.from ? "" : line.length() > 140 ? line.substring(0, 140) + "…" : line;
+            if (line.length() > 3 && LineDiff.indent(text) < indent && Character.isLetter(line.charAt(0)) && !line.startsWith("else")) return row < gap.from ? "" : line.length() > 140 ? line.substring(0, 140) + "…" : line;
         }
         return "";
     }
@@ -289,7 +289,7 @@ final class DiffCanvas extends JComponent implements Scrollable {
         if (anchor != null && selectionSide == side) { var a = reversed() ? caret : anchor; var b = reversed() ? anchor : caret; if (i >= a.line && i <= b.line) { selectedFrom = i == a.line ? a.column : 0; selectedTo = i == b.line ? Math.min(b.column, text.length()) : text.length() + 1; } }
         for (int p = 0; p < parts; p++) {
             int from = wrap ? p * columns : offset, to = Math.min(text.length(), wrap ? from + columns : from + columns + 2), top = y + p * lineHeight;
-            if ((removed || added) && marks != null) { g.setColor(removed ? REMOVED_WORD : ADDED_WORD); for (int m = 0; m < marks.length; m += 2) band(g, marks[m], marks[m + 1], from, to, textX, top); }
+            if ((removed || added) && marks != null) { g.setColor(removed ? DiffColors.REMOVED_WORD : DiffColors.ADDED_WORD); for (int m = 0; m < marks.length; m += 2) band(g, marks[m], marks[m + 1], from, to, textX, top); }
             if (found != null) for (var m : found) { g.setColor(match >= 0 && m == matches.get(match) ? FOUND_NOW : FOUND); band(g, m.from, m.to, from, to, textX, top); }
             if (selectedTo > selectedFrom) { g.setColor(SELECTION); band(g, selectedFrom, selectedTo, from, p == parts - 1 ? to + 1 : to, textX, top); }
             for (int c = from; c < to; ) { int end = c + 1; while (end < to && kinds[end] == kinds[c]) end++; g.setColor(DiffColors.text(kinds[c])); g.drawString(text.substring(c, end), (float) (textX + (c - from) * charWidth), top + ascent); c = end; }

@@ -29,6 +29,12 @@ class StepDiffTest {
         assertEquals(List.of("// old", "-- note"), colored(diff, DiffText.COMMENT));
         assertEquals(List.of("\"1\""), colored(diff, DiffText.STRING));
     }
+    /** A passage replaced as a whole shows only what really changed. */
+    @Test void onlyChangedLinesAndWordsAreColoured() throws Exception {
+        var diff = new DiffText(); diff.claude("A.java", Json.object("old_string", "int f(int v) {\n    return g(v, 8);\n}", "new_string", "int f(int v) {\n    return g(v, 16);\n}\n"), Json.parse("null"));
+        assertEquals("Изменён A.java\n int f(int v) {\n-    return g(v, 8);\n+    return g(v, 16);\n }", diff.text());
+        assertEquals(List.of("8"), colored(diff, DiffText.REMOVED_WORD)); assertEquals(List.of("16"), colored(diff, DiffText.ADDED_WORD));
+    }
     @Test void aBlockCommentReachesOverLinesOfItsOwnSideOnly() throws Exception {
         var diff = new DiffText();
         diff.codex(Json.parse("{\"path\":\"A.java\",\"kind\":\"update\",\"diff\":\"@@ -1 +1 @@\\n-/* gone\\n+int a;\\n+/* new\\n+int b;\\n+*/ int c;\\n\"}"));

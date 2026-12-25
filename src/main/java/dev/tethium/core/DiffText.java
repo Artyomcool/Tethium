@@ -3,6 +3,7 @@ package dev.tethium.core;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import dev.tethium.json.Json;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -13,7 +14,7 @@ import java.util.Set;
  * phone show the same without knowing any language. The text alone stays readable for a client that ignores the colours.
  */
 public final class DiffText {
-    public static final int ADDED = 1, REMOVED = 2, META = 3, COMMENT = 4, STRING = 5, NUMBER = 6, KEYWORD = 7, TYPE = 8;
+    public static final int ADDED = 1, REMOVED = 2, META = 3, COMMENT = 4, STRING = 5, NUMBER = 6, KEYWORD = 7, TYPE = 8, ADDED_WORD = 9, REMOVED_WORD = 10;
     private static final int LIMIT = 60000;
     private final StringBuilder text = new StringBuilder();
     private final ArrayNode colors = Json.MAPPER.createArrayNode();
@@ -31,10 +32,13 @@ public final class DiffText {
         file(type, path, kind.path("move_path").asText(""));
         String diff = change.path("diff").asText("").replace("\r\n", "\n");
         if (type.equals("add") || type.equals("delete")) { whole(type.equals("add") ? '+' : '-', diff); return; }
+        if (diff.isBlank()) return; var lines = new ArrayList<String>();
         for (String line : diff.stripTrailing().split("\n", -1)) {
-            if (line.startsWith("Moved to: ") || diff.isBlank()) continue;
-            unified(line);
+            if (line.startsWith("Moved to: ")) continue;
+            if (!line.startsWith("@@")) { lines.add(line); continue; }
+            piece(lines); lines.clear(); restart(); meta(line);
         }
+        piece(lines);
     }
     /** One edit of Claude: the patch from its own journal when there is one, else the replaced and the new text it asked for. */
     public void claude(String path, JsonNode input, JsonNode result) {
@@ -43,14 +47,14 @@ public final class DiffText {
         file(created || writes && !result.isObject() ? "add" : "update", path, "");
         if (patched) {
             for (var hunk : result.path("structuredPatch")) {
-                unified("@@ -" + hunk.path("oldStart").asInt() + "," + hunk.path("oldLines").asInt() + " +" + hunk.path("newStart").asInt() + "," + hunk.path("newLines").asInt() + " @@");
-                for (var line : hunk.path("lines")) unified(line.asText().replace("\r", ""));
+                restart(); meta("@@ -" + hunk.path("oldStart").asInt() + "," + hunk.path("oldLines").asInt() + " +" + hunk.path("newStart").asInt() + "," + hunk.path("newLines").asInt() + " @@");
+                var lines = new ArrayList<String>(); for (var line : hunk.path("lines")) lines.add(line.asText().replace("\r", "")); piece(lines);
             }
         } else if (created || writes && !result.isObject()) whole('+', result.path("content").asText(input.path("content").asText("")));
         else if (writes) meta("Содержимое не изменилось");
         else {
             var edits = input.path("edits").isArray() ? input.path("edits") : Json.MAPPER.createArrayNode().add(input);
-            for (var edit : edits) { whole('-', edit.path("old_string").asText("")); whole('+', edit.path("new_string").asText(edit.path("new_source").asText(""))); }
+            for (var edit : edits) { var lines = signed('-', edit.path("old_string").asText("")); lines.addAll(signed('+', edit.path("new_string").asText(edit.path("new_source").asText("")))); restart(); piece(lines); }
         }
     }
     public void file(String kind, String path, String movedTo) {
@@ -59,17 +63,35 @@ public final class DiffText {
         syntax = Syntax.of(movedTo.isBlank() ? path : movedTo); restart();
     }
     private void restart() { before = new Highlighter(syntax); after = new Highlighter(syntax); }
-    private void whole(char sign, String body) {
-        if (body.isEmpty()) return;
+    private void whole(char sign, String body) { restart(); for (String line : signed(sign, body)) { if (full) return; line(line, null); } }
+    private static List<String> signed(char sign, String body) {
+        var lines = new ArrayList<String>(); if (body.isEmpty()) return lines;
         body = body.replace("\r\n", "\n"); if (body.endsWith("\n")) body = body.substring(0, body.length() - 1);
-        restart(); for (String line : body.split("\n", -1)) { if (full) return; unified(sign + line); }
+        for (String line : body.split("\n", -1)) lines.add(sign + line); return lines;
     }
-    private void unified(String line) {
-        if (line.startsWith("@@")) { restart(); meta(line); return; }
-        if (line.startsWith("\\")) { meta(line); return; }
+    /** Lines with their signs. An agent often replaces a passage as a whole, so both sides are compared again: only what differs is coloured, down to the words. */
+    private void piece(List<String> lines) {
+        var before = new ArrayList<String>(); var after = new ArrayList<String>(); boolean plain = false; long size = 0;
+        for (String line : lines) {
+            char sign = line.isEmpty() ? ' ' : line.charAt(0); String code = line.isEmpty() ? "" : line.substring(1); size += line.length();
+            if (sign == '\\') plain = true; if (sign != '+') before.add(code); if (sign != '-') after.add(code);
+        }
+        if (plain || before.isEmpty() || after.isEmpty() || size > 4 * LIMIT) { for (String line : lines) if (line.startsWith("\\")) meta(line); else line(line, null); return; }
+        var rows = LineDiff.compare(before, after);
+        for (int i = 0; i < rows.size() && !full; ) {
+            var row = rows.get(i); if (!row.changed()) { line(" " + before.get(row.left()), null); i++; continue; }
+            int end = i; while (end < rows.size() && rows.get(end).block() == row.block()) end++;
+            for (var r : rows.subList(i, end)) if (r.left() >= 0) line("-" + before.get(r.left()), r.leftMarks());
+            for (var r : rows.subList(i, end)) if (r.right() >= 0) line("+" + after.get(r.right()), r.rightMarks());
+            i = end;
+        }
+    }
+    /** @param marks {from, to} pairs of the changed characters after the sign, or null */
+    private void line(String line, int[] marks) {
         int start = text.length(); if (!add(line)) return;
         char sign = line.isEmpty() ? ' ' : line.charAt(0); String code = line.isEmpty() ? "" : line.substring(1);
         if (sign == '+' || sign == '-') color(start, line.length() + 1, sign == '+' ? ADDED : REMOVED);
+        if (marks != null) for (int i = 0; i < marks.length; i += 2) color(start + 1 + marks[i], marks[i + 1] - marks[i], sign == '+' ? ADDED_WORD : REMOVED_WORD);
         // A comment or text block opened in removed lines does not reach into the added ones, and the other way round.
         if (sign == '-') before.line(code, start + 1, this::color);
         else { if (sign != '+') before.line(code, start + 1, null); after.line(code, start + 1, this::color); }

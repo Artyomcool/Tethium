@@ -133,6 +133,7 @@ final class ChatTimeline extends FrameLayout {
         var shown=new android.text.SpannableStringBuilder(code);if(colors==null)return shown;
         for(int i=0;i+2<colors.length();i+=3){
             int from=colors.optInt(i),to=Math.min(code.length(),from+colors.optInt(i+1)),kind=colors.optInt(i+2);if(from<0||from>=to)continue;
+            if(kind==9||kind==10){shown.setSpan(new android.text.style.BackgroundColorSpan(kind==9?0xff2e6b47:0xff7a333c),from,to,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);continue;} // changed words of a line
             if(kind==1||kind==2){
                 shown.setSpan(new android.text.style.BackgroundColorSpan(kind==1?0xff1f3a2a:0xff45262b),from,to,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);to=from+1;
             }
