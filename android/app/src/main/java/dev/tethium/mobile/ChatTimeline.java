@@ -34,6 +34,8 @@ final class ChatTimeline extends FrameLayout {
      * At the end of the conversation it stays at the end.
      */
     private boolean follow=true,adjusting;
+    /** The finger has pulled the chat up: near the end or not, it no longer follows the answer until it is scrolled down to the end again. */
+    private boolean away,finger;
     private long anchorKey=Long.MIN_VALUE;
     private int anchorOffset;
     private LinearLayout content;
@@ -42,7 +44,7 @@ final class ChatTimeline extends FrameLayout {
     private int topOf(View view){return view==live?live.getTop():messages.getTop()+view.getTop();}
     private void remember(){
         if(adjusting||content==null)return;
-        follow=bottom();int edge=edge();anchorKey=Long.MIN_VALUE;
+        follow=bottom()&&!away;int edge=edge();anchorKey=Long.MIN_VALUE;
         if(live.getVisibility()==VISIBLE&&live.getTop()<=edge){anchorKey=LIVE;anchorOffset=edge-live.getTop();return;}
         for(var entry:anchors.entrySet()){int top=topOf(entry.getValue());if(top>edge)break;anchorKey=entry.getKey();anchorOffset=edge-top;}
     }
@@ -78,7 +80,8 @@ final class ChatTimeline extends FrameLayout {
     }
     /*
      * The live answer grows to hundreds of kilobytes and changes every second: it is parsed on its own thread, and only the
-     * newest text is shown; versions overtaken while one is being prepared are skipped.
+     * newest text is prepared; versions overtaken while waiting are skipped. One already prepared is shown even if the answer
+     * has grown meanwhile: otherwise an answer growing faster than it is parsed would stand still and then leap.
      */
     private final java.util.concurrent.ExecutorService liveStyler=java.util.concurrent.Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"tethium-live-markdown");t.setDaemon(true);return t;});
     private volatile String liveWanted="";
@@ -87,7 +90,7 @@ final class ChatTimeline extends FrameLayout {
         liveStyler.execute(()->{
             if(!text.equals(liveWanted))return;
             android.text.Spanned prepared;try{prepared=styled(narration(text));}catch(RuntimeException failure){return;}
-            post(()->{if(text.equals(liveWanted))markdown.setParsedMarkdown(liveText,prepared);});
+            post(()->{if(text.isEmpty()?liveWanted.isEmpty():liveWanted.startsWith(text))markdown.setParsedMarkdown(liveText,prepared);});
         });
     }
     static String withoutActions(String text){
@@ -245,10 +248,19 @@ final class ChatTimeline extends FrameLayout {
         markdown=Markwon.builder(a).usePlugin(TablePlugin.create(a)).usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(a))
             .usePlugin(new AbstractMarkwonPlugin(){@Override public void configureTheme(MarkwonTheme.Builder b){b.linkColor(Ui.ACCENT).codeBackgroundColor(Ui.RAISED).codeBlockBackgroundColor(Ui.PANEL).blockQuoteColor(Ui.ACCENT).blockMargin(ui.dp(16)).headingBreakHeight(0);}
                 @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.syntaxHighlight(ChatTimeline::highlighted).linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else if(link.startsWith(ACTION_LINK))toggleAction(view,link.substring(ACTION_LINK.length()));else if(link.startsWith(ACTION_WINDOW))openAction.accept(link.substring(ACTION_WINDOW.length()));else if(link.startsWith(ACTION_COPY)){var details=ACTIONS.get(link.substring(ACTION_COPY.length()));if(details!=null)ui.copy(details.optString("command"));}else if(link.startsWith(PEER_LINK)){if(!EXPANDED.remove(link))EXPANDED.add(link);refresh(view);}else if(link.startsWith(THOUGHT_LINK)){String key=link.substring(THOUGHT_LINK.length());if(!EXPANDED.remove(key))EXPANDED.add(key);refresh(view);}else openFile.accept(link);}catch(Exception ignored){}});}}).build();
-        scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(64));scroll.setVerticalScrollBarEnabled(false);
+        scroll=new ScrollView(a){
+            /*
+             * Selectable text keeps a cursor, at its beginning until something is selected. Once a tap has given it focus, every new
+             * version of the answer made Android scroll back to that cursor. Only a selection being made may move the chat.
+             */
+            @Override public boolean dispatchTouchEvent(MotionEvent e){int kind=e.getActionMasked();finger=kind!=MotionEvent.ACTION_UP&&kind!=MotionEvent.ACTION_CANCEL;return super.dispatchTouchEvent(e);}
+            @Override protected int computeScrollDeltaToGetChildRectOnScreen(android.graphics.Rect rect){
+                return findFocus() instanceof TextView text&&text!=liveText&&text.hasSelection()?super.computeScrollDeltaToGetChildRectOnScreen(rect):0;
+            }
+        };scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(64));scroll.setVerticalScrollBarEnabled(false);
         var all=ui.col();content=all;all.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)keepAnchor();});messages=ui.col();all.addView(messages);live=ui.col();var head=ui.label("CODEX · ПИШЕТ",11,Ui.ACCENT);head.setTypeface(Typeface.DEFAULT_BOLD);live.addView(head);ui.gap(live,12);liveText=body();live.addView(liveText);live.setVisibility(GONE);all.addView(live);scroll.addView(all);addView(scroll,new LayoutParams(-1,-1));
         end=ui.button("В конец ↓",this::toEnd);end.setElevation(ui.dp(6));var ep=new LayoutParams(-2,ui.dp(48),Gravity.BOTTOM|Gravity.RIGHT);ep.setMargins(0,0,ui.dp(16),ui.dp(8));addView(end,ep);end.setVisibility(GONE);
-        scroll.setOnScrollChangeListener((v,x,y,ox,oy)->{remember();end.setVisibility(bottom()?GONE:VISIBLE);String current="Запросы в разговоре";for(var e:anchors.entrySet())if(e.getValue().getTop()<=y+ui.dp(24)&&userTitles.containsKey(e.getKey()))current=userTitles.get(e.getKey());currentRequest.accept(current);if(bottom())atEnd.run();});
+        scroll.setOnScrollChangeListener((v,x,y,ox,oy)->{if(!adjusting){if(y<oy&&finger)away=true;else if(y>oy&&bottom())away=false;}remember();end.setVisibility(follow?GONE:VISIBLE);String current="Запросы в разговоре";for(var e:anchors.entrySet())if(e.getValue().getTop()<=y+ui.dp(24)&&userTitles.containsKey(e.getKey()))current=userTitles.get(e.getKey());currentRequest.accept(current);if(bottom())atEnd.run();});
     }
     BiConsumer<String,Consumer<File>> loadImage=(link,done)->{};
     BiConsumer<String,File> openImage=(link,file)->{};
@@ -308,24 +320,31 @@ final class ChatTimeline extends FrameLayout {
             public void onDestroyActionMode(ActionMode mode){}
         });return t;}
     boolean bottom(){return scroll.getChildCount()==0||scroll.getChildAt(0).getHeight()-scroll.getHeight()-scroll.getScrollY()<=ui.dp(96);}
-    void toEnd(){follow=true;scroll.post(()->scroll.scrollTo(0,scroll.getChildAt(0).getHeight()));}
-    void reset(String id){liveWanted="";follow=true;anchorKey=Long.MIN_VALUE;session=id;start=-1;limit=100;lastLive="";rendered.clear();anchors.clear();userTitles.clear();messages.removeAllViews();live.setVisibility(GONE);}
+    void toEnd(){away=false;follow=true;scroll.post(()->scroll.scrollTo(0,scroll.getChildAt(0).getHeight()));}
+    void reset(String id){liveWanted="";endingLive=false;removeCallbacks(endLive);away=false;follow=true;anchorKey=Long.MIN_VALUE;session=id;start=-1;limit=100;lastLive="";rendered.clear();anchors.clear();userTitles.clear();messages.removeAllViews();live.setVisibility(GONE);}
+    private boolean endingLive;
+    private final Runnable endLive=()->{if(!endingLive)return;endingLive=false;remember();showLive("");post(this::keepAnchor);};
+    private void showLive(String streaming){if(!streaming.equals(lastLive)){lastLive=streaming;renderLive(streaming);}live.setVisibility(streaming.isEmpty()?GONE:VISIBLE);}
     void render(JSONArray array,String streaming){render(array,streaming,true);}
     private String lastStreaming;
     /** Shows the full command and its output in a sheet of its own. */
     Consumer<String> openAction=s->{};
-    void render(JSONArray array,String streaming,boolean changed){history=array;lastStreaming=streaming;if(messages.getChildCount()==0)follow=true;else remember();int nextStart=Math.max(0,array.length()-limit);
+    void render(JSONArray array,String streaming,boolean changed){history=array;lastStreaming=streaming;if(messages.getChildCount()==0){away=false;follow=true;}else remember();int nextStart=Math.max(0,array.length()-limit);
         // Existing cards are immutable in normal operation; rebuild only on pagination/deletion.
         boolean rebuild=start<0||array.length()<rendered.size();
         if(!rebuild&&changed)for(int i=start;i<Math.min(array.length(),start+rendered.size());i++){var m=array.optJSONObject(i);String old=rendered.get(m.optLong("sequence"));if(old!=null&&!old.equals(m.toString())){rebuild=true;break;}}
         if(rebuild){start=nextStart;rendered.clear();anchors.clear();for(var view:media.values())if(view.getParent() instanceof ViewGroup old)old.removeView(view);mediaAnchors.clear();userTitles.clear();messages.removeAllViews();if(start>0||more){messages.addView(ui.button("Загрузить предыдущие сообщения",()->{if(start>0){limit+=100;start=-1;render(history,lastLive,true);}else loadEarlier.run();}));ui.gap(messages,16);}}
+        boolean answered=false;
         for(int i=start;i<array.length();i++){var m=array.optJSONObject(i);long key=m.optLong("sequence");if(rendered.containsKey(key))continue;rendered.put(key,m.toString());String role=m.optString("role"),stored=m.optString("text");
             // The instruction to the model behind an automatic continuation says nothing to the person.
             String text=role.equals("system")&&stored.startsWith("[Tethium autonomous continuation")?"Автопродолжение: включена автономная работа, поэтому сессия сама берётся за следующий шаг.":stored;boolean user=role.equals("user"),assistant=role.equals("assistant"),peer=role.equals("session");
             var card=ui.col();if(user){card.setBackground(ui.shape(Ui.PANEL,18));ui.pad(card,14,6);}var header=ui.row();var name=ui.label(user?"ВЫ":assistant?m.optString("provider","Codex").toUpperCase(Locale.ROOT):peer?"ДРУГАЯ СЕССИЯ":"СОБЫТИЕ",11,user?Ui.ACCENT:Ui.MUTED);name.setTypeface(Typeface.DEFAULT_BOLD);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.icon("copy","Копировать сообщение",()->ui.copy(withoutActions(assistant?spoken(text):text))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));card.addView(header);
-            var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else if(peer){var message=new Peer(Long.toString(key),text);t.setTag(message);render(t,peer(message.key,text));}else{t.setTag(text);render(t,narration(text));}if(!assistant&&!user&&!peer){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();full.setTag(text);render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
+            var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else if(peer){var message=new Peer(Long.toString(key),text);t.setTag(message);render(t,peer(message.key,text));}else{t.setTag(text);render(t,narration(text));}if(!assistant&&!user&&!peer){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();full.setTag(text);render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(assistant&&!rebuild){answered=true;/* what was being read in the live answer is now in this message */if(anchorKey==LIVE)anchorKey=key;}if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
         }
-        if(!streaming.equals(lastLive)){lastLive=streaming;renderLive(streaming);}live.setVisibility(streaming.isEmpty()?GONE:VISIBLE);
+        // The live answer may end a moment before its message arrives. Hiding it at once would shorten the chat and throw the reader back.
+        boolean waits=streaming.isEmpty()&&!answered&&!rebuild&&live.getVisibility()==VISIBLE;
+        if(waits){if(!endingLive){endingLive=true;postDelayed(endLive,2000);}}
+        else{endingLive=false;removeCallbacks(endLive);showLive(streaming);}
         if(array.length()==0&&streaming.isEmpty()&&messages.getChildCount()==0){var empty=ui.col();ui.pad(empty,8,36);empty.addView(ui.title("Начнём с задачи"));ui.gap(empty,12);empty.addView(ui.label("Все действия выполняются на ноутбуке. Здесь — тот же разговор, очередь и результаты.",16,Ui.MUTED));messages.addView(empty);start=-1;}
         scroll.post(this::keepAnchor);
     }

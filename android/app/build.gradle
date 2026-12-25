@@ -5,9 +5,10 @@ if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
 android {
     namespace 'dev.tethium.mobile'
     compileSdk 36
-    defaultConfig { applicationId 'dev.tethium.mobile'; minSdk 26; targetSdk 36; versionCode 84; versionName '0.7.51' }
+    defaultConfig { applicationId 'dev.tethium.mobile'; minSdk 26; targetSdk 36; versionCode 85; versionName '0.7.52' }
     signingConfigs { release { if (signingFile.exists()) { storeFile file(signing.storeFile); storePassword signing.password; keyAlias 'tethium'; keyPassword signing.password } } }
-    buildTypes { release { signingConfig signingConfigs.release; minifyEnabled false } }
+    buildTypes { debug { applicationIdSuffix '.probe' } // installs next to the real app, with probes of its own
+        release { signingConfig signingConfigs.release; minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 def identityAssets = layout.buildDirectory.dir('generated/identityAssets')

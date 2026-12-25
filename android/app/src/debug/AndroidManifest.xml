@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name=".ScrollProbe" android:exported="true"/>
+        <!-- Their names belong to the real app, next to which this build is installed. -->
+        <provider android:name=".LinkProvider" android:authorities="dev.tethium.mobile.link" tools:node="remove"/>
+        <provider android:name=".UpdateProvider" android:authorities="dev.tethium.mobile.update" tools:node="remove"/>
+    </application>
+</manifest>
