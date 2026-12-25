@@ -158,13 +158,18 @@ final class ChatTimeline extends FrameLayout {
             out.append(text,at,open);int bodyStart=text.indexOf('\n',open);if(bodyStart<0)break;int close=text.indexOf("\n```",bodyStart);String body=close<0?text.substring(bodyStart+1):text.substring(bodyStart+1,close);
             boolean last=++index==total;
             if(showThoughts&&!body.isBlank()){
-                // Every thought but the last of a message folds to one tappable line; a tap unfolds it (and folds it back).
-                String key=Integer.toHexString(body.strip().hashCode());int lines=body.strip().split("\n").length;
-                if(last||EXPANDED.contains(key)){for(String line:body.split("\n"))out.append("> ").append(line.isEmpty()?"\u200b":line).append('\n');if(!last)out.append("> [\u0441\u0432\u0435\u0440\u043d\u0443\u0442\u044c](").append(THOUGHT_LINK).append(key).append(")\n");out.append('\n');}
-                else out.append("> [\u043c\u044b\u0441\u043b\u044c \u00b7 ").append(lines).append(" \u0441\u0442\u0440. \u2014 \u0440\u0430\u0437\u0432\u0435\u0440\u043d\u0443\u0442\u044c](").append(THOUGHT_LINK).append(key).append(")\n\n");
+                // Every long thought but the last of a message folds to its beginning; a tap unfolds it (and folds it back).
+                String key=Integer.toHexString(body.strip().hashCode()),beginning=last?null:beginning(body);
+                if(beginning==null||EXPANDED.contains(key)){for(String line:body.split("\n"))out.append("> ").append(line.isEmpty()?"\u200b":line).append('\n');if(beginning!=null)out.append("> [свернуть](").append(THOUGHT_LINK).append(key).append(")\n");out.append('\n');}
+                else out.append("> ").append(beginning.replaceAll("([\\\\`*_\\[\\]<>#~|])","\\\\$1")).append("… [развернуть](").append(THOUGHT_LINK).append(key).append(")\n\n");
             }
             if(close<0)break;at=close+4;}
         return out.toString();
+    }
+    /** About the first 160 characters up to a word's end, on one line; null when the thought is short enough to show whole. */
+    private static String beginning(String thought){
+        String line=thought.strip().replaceAll("\\s+"," ");if(line.length()<=200)return null;
+        int cut=line.lastIndexOf(' ',160);return line.substring(0,cut<100?160:cut);
     }
     static final String THOUGHT_LINK="tethium-thought:",ACTION_LINK="tethium-action:";
     static final java.util.Set<String> EXPANDED=java.util.concurrent.ConcurrentHashMap.newKeySet();

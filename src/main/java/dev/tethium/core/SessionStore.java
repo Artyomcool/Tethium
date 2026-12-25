@@ -56,14 +56,14 @@ public final class SessionStore implements AutoCloseable {
             s.execute("CREATE TABLE IF NOT EXISTS run_progress(run_id TEXT PRIMARY KEY REFERENCES runs(id), session_id TEXT NOT NULL, output TEXT NOT NULL DEFAULT '')");
             s.execute("CREATE TABLE IF NOT EXISTS project_collapsed(project_id TEXT PRIMARY KEY)");
             s.execute("CREATE TABLE IF NOT EXISTS run_published(run_id TEXT PRIMARY KEY,chars INTEGER NOT NULL)");
-            // Clicking an action line finds its tool call among the run's events.
-            s.execute("CREATE INDEX IF NOT EXISTS events_run ON events(run_id)");
             s.execute("CREATE TABLE IF NOT EXISTS image_usage(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,project_id TEXT,session_id TEXT,model TEXT,size TEXT,quality TEXT,count INTEGER NOT NULL,cost REAL NOT NULL,estimated INTEGER NOT NULL,path TEXT,prompt TEXT)");
             s.execute("CREATE TABLE IF NOT EXISTS cascade_pauses(session_id TEXT PRIMARY KEY,origin TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS quota_guards(provider TEXT PRIMARY KEY,threshold INTEGER NOT NULL,until INTEGER NOT NULL,tripped INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS executor_failovers(session_id TEXT PRIMARY KEY,provider TEXT NOT NULL,model TEXT,effort TEXT,replacement_provider TEXT NOT NULL,replacement_model TEXT,at INTEGER NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id), run_id TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), source_id TEXT REFERENCES sessions(id), prompt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'QUEUED')");
+            // Clicking an action line finds its tool call among the run's events.
+            s.execute("CREATE INDEX IF NOT EXISTS events_run ON events(run_id)");
             s.execute("CREATE TABLE IF NOT EXISTS queue_state(session_id TEXT PRIMARY KEY REFERENCES sessions(id), paused INTEGER NOT NULL DEFAULT 0)");
             s.execute("CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), path TEXT NOT NULL, title TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS imports(source_key TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id))");

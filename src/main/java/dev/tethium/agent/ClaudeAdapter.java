@@ -232,9 +232,17 @@ public final class ClaudeAdapter implements AgentAdapter {
             default -> {
                 if (name.startsWith("mcp__")) { item.put("type", "mcpToolCall"); var parts = name.split("__", 3); item.put("server", parts.length > 1 ? parts[1] : ""); item.put("tool", parts.length > 2 ? parts[2] : name); }
                 else { item.put("type", "dynamicToolCall"); item.put("tool", name); }
+                item.set("arguments", capped(input));
             }
         }
         return item;
+    }
+    /** Arguments are stored with the step, twice; a page of generated text in one of them is cut. */
+    private static JsonNode capped(JsonNode input) {
+        if (!input.isObject()) return Json.object();
+        var result = (ObjectNode) input.deepCopy();
+        for (var field : input.properties()) if (field.getValue().isTextual() && field.getValue().asText().length() > 4000) result.put(field.getKey(), field.getValue().asText().substring(0, 4000) + "…");
+        return result;
     }
     private static long[] usage(JsonNode usage) {
         if (!usage.isObject()) return null;

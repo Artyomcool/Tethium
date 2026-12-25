@@ -34,18 +34,24 @@ final class ChatMarkdown {
             String body = thought.group(1).strip(); boolean last = ++index == total;
             String shown = "";
             if (showThoughts && !body.isEmpty()) {
-                // Every thought but the last of a message folds to one line; a click unfolds it (and folds it back).
-                String key = Integer.toHexString(body.hashCode()); int lines = body.split("\n").length;
-                if (last) shown = "<div class='thought'>" + body.replace("\n", "<br>") + "</div>";
-                else if (EXPANDED.contains(key)) shown = "<div class='thought'>" + body.replace("\n", "<br>") + " <a href='" + THOUGHT_LINK + key + "'>свернуть</a></div>";
-                else shown = "<div class='thought'><a href='" + THOUGHT_LINK + key + "'>мысль · " + lines + " " + (lines % 10 == 1 && lines % 100 != 11 ? "строка" : lines % 10 >= 2 && lines % 10 <= 4 && (lines % 100 < 12 || lines % 100 > 14) ? "строки" : "строк") + " — развернуть</a></div>";
+                // Every long thought but the last of a message folds to its beginning; a click unfolds it (and folds it back).
+                String key = Integer.toHexString(body.hashCode()), beginning = last ? null : beginning(body.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&"));
+                String open = "<div class='thought' id='" + THOUGHT_ID + key + "'>";
+                if (beginning == null) shown = open + body.replace("\n", "<br>") + "</div>";
+                else if (EXPANDED.contains(key)) shown = open + body.replace("\n", "<br>") + " <a href='" + THOUGHT_LINK + key + "'>свернуть</a></div>";
+                else shown = open + Theme.escape(beginning) + "… <a href='" + THOUGHT_LINK + key + "'>развернуть</a></div>";
             }
             thought.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(shown));
         }
         thought.appendTail(out);
         return unfoldActions(out.toString());
     }
-    static final String THOUGHT_LINK = "tethium-thought:";
+    /** About the first 160 characters up to a word's end, on one line; null when the thought is short enough to show whole. */
+    private static String beginning(String thought) {
+        String line = thought.strip().replaceAll("\\s+", " "); if (line.length() <= 200) return null;
+        int cut = line.lastIndexOf(' ', 160); return line.substring(0, cut < 100 ? 160 : cut);
+    }
+    static final String THOUGHT_LINK = "tethium-thought:", THOUGHT_ID = "thought-";
     private static final java.util.Set<String> EXPANDED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     static void toggleThought(String key) { if (!EXPANDED.remove(key)) EXPANDED.add(key); epoch++; }
 

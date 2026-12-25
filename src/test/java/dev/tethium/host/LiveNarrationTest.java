@@ -43,7 +43,7 @@ class LiveNarrationTest {
             assertTrue(live.startsWith("\n\n```thought\nСначала посмотрю тесты. "), live);
             assertTrue(live.contains("x".repeat(100) + "…\n```\n\n"), "thought is capped: " + live.length());
             assertFalse(live.contains("x".repeat(1600)), "thought is capped");
-            assertTrue(live.contains("\n\n" + dev.tethium.core.ActionLines.MARK + "Команда: Запускает тесты шлюза  \n" + dev.tethium.core.ActionLines.MARK + "Файлы: C:/x/A.java\n\nТесты прошли."), "actions share one paragraph: " + live);
+            assertTrue(live.contains("\n\n" + dev.tethium.core.ActionLines.MARK + "[Команда: Запускает тесты шлюза](tethium-action:c1)  \n" + dev.tethium.core.ActionLines.MARK + "[Файлы: C:/x/A.java](tethium-action:c2)\n\nТесты прошли."), "actions share one paragraph: " + live);
             assertEquals(1, live.split("```thought").length - 1, "an empty thought leaves no block: " + live);
             assertTrue(live.endsWith("Тесты прошли."), live);
             client.post("/sessions/" + s + "/stop", Json.object());

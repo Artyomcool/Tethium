@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class ActionLinesTest {
     @TempDir Path dir;
     private static final String M = ActionLines.MARK;
+    /** The stored line of started(command): it links to its step. */
+    private static String line(String command) { return M + "[Команда: " + command + "](" + ActionLines.ACTION_LINK + command + ")"; }
     private static Event started(String command) { return new Event("item/started", "", Json.object("method", "item/started", "params", Json.object("item", Json.object("id", command, "type", "commandExecution", "command", command)))); }
     private static Event text(String value) { return new Event("text", value, Json.object()); }
     private static AgentAdapter agent(Provider provider, java.util.function.Function<Request, Result> end, Event... events) {
@@ -29,22 +31,22 @@ class ActionLinesTest {
         try (var store = new SessionStore(dir.resolve("t.db"))) {
             Path root = Files.createDirectories(dir.resolve("r")); var s = store.create(store.project(root), null, "s", root);
             new SessionRunner(store).run(s.id(), agent(Provider.CLAUDE, r -> new Result("c", Status.COMPLETED, "Смотрю.\n\nГотово."), text("Смотрю."), started("a"), started("b"), text("Готово.")), "go", null, null, e -> {}, new Cancellation());
-            assertEquals("Смотрю.\n\n" + M + "Команда: a  \n" + M + "Команда: b\n\nГотово.", lastAssistant(store, s.id()));
+            assertEquals("Смотрю.\n\n" + line("a") + "  \n" + line("b") + "\n\nГотово.", lastAssistant(store, s.id()));
         }
     }
     @Test void anInterruptedRunKeepsThemToo() throws Exception {
         try (var store = new SessionStore(dir.resolve("t.db"))) {
             Path root = Files.createDirectories(dir.resolve("r")); var s = store.create(store.project(root), null, "s", root);
             new SessionRunner(store).run(s.id(), agent(Provider.CLAUDE, r -> new Result("c", Status.CANCELLED, "Начал"), text("Начал"), started("a")), "go", null, null, e -> {}, new Cancellation());
-            assertEquals("Начал\n\n" + M + "Команда: a", lastAssistant(store, s.id()), "Stop or Ctrl+Enter with partial text");
+            assertEquals("Начал\n\n" + line("a"), lastAssistant(store, s.id()), "Stop or Ctrl+Enter with partial text");
             new SessionRunner(store).run(s.id(), agent(Provider.CLAUDE, r -> new Result("c", Status.CANCELLED, ""), started("b")), "go", null, null, e -> {}, new Cancellation());
-            assertEquals(M + "Команда: b", lastAssistant(store, s.id()), "nothing but commands yet");
+            assertEquals(line("b"), lastAssistant(store, s.id()), "nothing but commands yet");
             var failing = new AgentAdapter() {
                 public Provider provider() { return Provider.CLAUDE; }
                 public Result run(Request r, Consumer<Event> sink, Cancellation c) throws Exception { sink.accept(started("c")); throw new IllegalStateException("killed"); }
             };
             assertThrows(Exception.class, () -> new SessionRunner(store).run(s.id(), failing, "go", null, null, e -> {}, new Cancellation()));
-            assertEquals(M + "Команда: c", lastAssistant(store, s.id()), "the run died");
+            assertEquals(line("c"), lastAssistant(store, s.id()), "the run died");
         }
     }
     @Test void anotherExecutorNeverReadsThem() throws Exception {
@@ -72,7 +74,7 @@ class ActionLinesTest {
             Path root = Files.createDirectories(dir.resolve("r")); var s = store.create(store.project(root), null, "s", root);
             new SessionRunner(store).run(s.id(), agent(Provider.CLAUDE, r -> new Result("c", Status.COMPLETED, "Готово."), reasoning("item/started"), thought("Думаю про тесты"), reasoning("item/completed"), started("a"), text("Готово.")), "go", null, null, e -> {}, new Cancellation());
             String kept = lastAssistant(store, s.id());
-            assertEquals("```thought\nДумаю про тесты\n```\n\n\n\n" + M + "Команда: a\n\nГотово.", kept);
+            assertEquals("```thought\nДумаю про тесты\n```\n\n\n\n" + line("a") + "\n\nГотово.", kept);
             new SessionRunner(store).run(s.id(), agent(Provider.CLAUDE, r -> new Result("c", Status.CANCELLED, ""), reasoning("item/started"), thought("Оборванная мысль")), "go", null, null, e -> {}, new Cancellation());
             assertEquals("```thought\nОборванная мысль\n```", lastAssistant(store, s.id()), "a thought cut off by an interruption is closed");
             new SessionRunner(store).run(s.id(), agent(Provider.CLAUDE, r -> new Result("c", Status.COMPLETED, "Текст"), reasoning("item/started"), thought("   "), reasoning("item/completed"), text("Текст")), "go", null, null, e -> {}, new Cancellation());

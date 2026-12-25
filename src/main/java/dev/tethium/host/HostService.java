@@ -553,7 +553,13 @@ public final class HostService implements AutoCloseable {
         // Claude's tool items carry the description in "command" and the actual command in "detail"; Codex puts the command in "command".
         String command=item.hasNonNull("detail")?item.path("detail").asText():item.path("command").asText("");
         if(command.isBlank()&&item.has("changes")){var paths=new StringBuilder();for(var c:item.path("changes"))paths.append(c.path("kind").asText()).append(' ').append(c.path("path").asText()).append('\n');command=paths.toString().strip();}
-        if(command.isBlank()&&item.has("arguments"))command=item.path("arguments").toString();
+        if(command.isBlank()&&item.has("arguments")){
+            // Readable "name: value" lines, not JSON with escaped line breaks.
+            var lines=new StringBuilder(item.path("tool").asText(item.path("name").asText()));var arguments=item.path("arguments");
+            if(arguments.isObject())for(var field:arguments.properties())lines.append('\n').append(field.getKey()).append(": ").append(field.getValue().isTextual()?field.getValue().asText():field.getValue().toString());
+            else lines.append('\n').append(arguments.isTextual()?arguments.asText():arguments.toString());
+            command=lines.toString().strip();
+        }
         if(command.isBlank()&&item.has("query"))command=item.path("query").asText();
         String output=item.path("aggregatedOutput").asText(item.path("result").isTextual()?item.path("result").asText():"");
         if(output.length()>20000)output=output.substring(0,20000)+"\n… (обрезано)";

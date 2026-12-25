@@ -157,4 +157,12 @@ class AdapterProtocolTest {
         var bare = ClaudeAdapter.toolItem(Json.object("id", "t2", "name", "PowerShell", "input", Json.object("command", "Get-Process")));
         assertEquals("Get-Process", bare.path("command").asText());
     }
+    private static String line(String tool, Object... input) { return dev.tethium.core.ActionLines.label(ClaudeAdapter.toolItem(Json.object("id", "t", "name", tool, "input", Json.object(input)))); }
+    @Test void claudeToolLinesSayWhatTheyAreAbout() {
+        assertEquals("Чтение: desktop/ChatView.java, строки 36–135", line("Read", "file_path", "C:\\git\\Tethium\\src\\desktop\\ChatView.java", "offset", 36, "limit", 100));
+        assertEquals("Чтение: desktop/ChatView.java", line("Read", "file_path", "/c/src/desktop/ChatView.java"));
+        assertEquals("Поиск в файлах: new Narrator\\( · в main/java · *.java", line("Grep", "pattern", "new Narrator\\(", "path", "C:\\git\\src\\main\\java", "glob", "*.java"));
+        assertEquals("Инструмент: session_delegate · Продолжай линию", line("mcp__tethium__session_delegate", "session", "2aa5", "prompt", "Продолжай\nлинию"));
+        assertEquals("Инструмент: session_list", line("mcp__tethium__session_list"));
+    }
 }

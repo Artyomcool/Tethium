@@ -20,13 +20,43 @@ public final class ActionLines {
         String label = switch (item.path("type").asText()) {
             case "commandExecution" -> "Команда: " + item.path("command").asText("выполнение");
             case "fileChange" -> "Файлы: " + paths(item.path("changes"));
-            case "mcpToolCall", "dynamicToolCall" -> "Инструмент: " + item.path("tool").asText(item.path("name").asText("вызов"));
+            case "mcpToolCall", "dynamicToolCall" -> tool(item.path("tool").asText(item.path("name").asText("вызов")), item.path("arguments"));
             case "webSearch" -> "Поиск: " + item.path("query").asText("в интернете");
             case "imageGeneration", "imageGenerationCall" -> "Генерация изображения";
             default -> "";
         };
         label = label.replaceAll("\\s+", " ").strip();
         return label.length() > 200 ? label.substring(0, 197) + "…" : label;
+    }
+    /** A tool call with what it is about: the file being read, the text being searched for, the start of a message. */
+    private static String tool(String name, JsonNode arguments) {
+        String place = shortPath(arguments.path("path").asText(""));
+        switch (name) {
+            case "Read" -> {
+                String file = shortPath(arguments.path("file_path").asText("")); if (file.isEmpty()) break;
+                int from = arguments.path("offset").asInt(0), count = arguments.path("limit").asInt(0);
+                String pages = arguments.path("pages").asText("");
+                return "Чтение: " + file + (!pages.isEmpty() ? ", страницы " + pages : count > 0 ? ", строки " + Math.max(1, from) + "–" + (Math.max(1, from) + count - 1) : from > 1 ? ", со строки " + from : "");
+            }
+            case "Grep", "Glob" -> {
+                String pattern = arguments.path("pattern").asText(""); if (pattern.isEmpty()) break;
+                String files = arguments.path("glob").asText(arguments.path("type").asText(""));
+                return (name.equals("Grep") ? "Поиск в файлах: " : "Поиск файлов: ") + clip(pattern, 100) + (place.isEmpty() ? "" : " · в " + place) + (files.isEmpty() ? "" : " · " + files);
+            }
+            default -> { }
+        }
+        for (String key : SUBJECTS) {
+            String value = arguments.path(key).isTextual() ? arguments.path(key).asText().strip() : "";
+            if (!value.isEmpty()) return "Инструмент: " + name + " · " + clip(key.endsWith("path") ? shortPath(value) : value, 100);
+        }
+        return "Инструмент: " + name;
+    }
+    private static final java.util.List<String> SUBJECTS = java.util.List.of("title", "description", "query", "file_path", "path", "url", "message", "prompt", "goal", "text", "skill", "action");
+    private static String clip(String text, int limit) { text = text.replaceAll("\\s+", " ").strip(); return text.length() > limit ? text.substring(0, limit) + "…" : text; }
+    /** The file with its folder; the full path is in the unfolded step. */
+    private static String shortPath(String path) {
+        String[] parts = path.replace('\\', '/').split("/"); int count = parts.length;
+        return count <= 2 ? path : parts[count - 2] + "/" + parts[count - 1];
     }
     private static String paths(JsonNode changes) {
         var paths = new ArrayList<String>(); for (var change : changes) paths.add(change.path("path").asText());

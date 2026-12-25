@@ -159,7 +159,7 @@ final class VirtualHistory implements AutoCloseable {
                 if(first==start&&renderedWidth==width&&visibleHtml.equals(rendered)&&!forceTail){trace.event("history.page.identical");renderedVersion=version;return;}
                 trace.operation("history.page.replace","rangeChanged",first!=start,"widthChanged",renderedWidth!=width,"htmlChanged",!visibleHtml.equals(rendered),"forceTail",forceTail,"start",start,"htmlLength",rendered.length());
                 var saved=navigation.beforeChange(forceTail);var textAnchor=saved.tail()?null:textAnchor();trace.event("history.anchor","chunk",textAnchor==null?null:textAnchor.chunk,"character",textAnchor==null?-1:textAnchor.character,"pixelOffset",textAnchor==null?0:textAnchor.pixelOffset);forceTail=false;int anchor=at(Math.max(0,bottomEdge()-1)),offset=bottomEdge()-prefix[anchor];
-                String held=heldLink;heldLink=null;int heldY=linkY(held),onScreen=text.getY()+heldY-scroll.getVerticalScrollBar().getValue();
+                String held=heldLink;heldLink=null;int heldY=linkY(held),onScreen=Math.max(8,text.getY()+heldY-scroll.getVerticalScrollBar().getValue());
                 first=start;end=start+page.path("entries").size();renderedVersion=version;visibleHtml=rendered;text.renderingPage=true;text.setText(rendered);int height=layoutText(width);
                 reindex();text.setBounds(0,prefix[first],width,height);text.setVisible(true);int linkNow=heldY<0?-1:linkY(held);
                 if(linkNow>=0){restore(saved,Math.max(0,text.getY()+linkNow-onScreen),true);navigation.stayHere();}
@@ -203,9 +203,13 @@ final class VirtualHistory implements AutoCloseable {
     /** The clicked link stays where it is on the screen: what unfolds goes below it. A page rendered before the click is dropped. */
     void rerender(String clicked){if(closed)return;heldLink=clicked;synchronized(htmlCache){htmlCache.clear();}request++;pageLoading=false;renderedVersion="";debounce.restart();}
     private String heldLink;
-    /** Vertical place of a link in the shown document, or -1. */
+    /** Vertical place of a link in the shown document, or -1. A thought counts from its first line: its link moves to the end when unfolded. */
     private int linkY(String link){
         if(link==null||first<0||!(text.getDocument() instanceof HTMLDocument doc))return -1;
+        if(link.startsWith(ChatMarkdown.THOUGHT_LINK)){
+            var thought=doc.getElement(ChatMarkdown.THOUGHT_ID+link.substring(ChatMarkdown.THOUGHT_LINK.length()));
+            try{return thought==null?-1:(int)text.modelToView2D(thought.getStartOffset()).getY();}catch(Exception ignored){return -1;}
+        }
         for(var it=doc.getIterator(javax.swing.text.html.HTML.Tag.A);it.isValid();it.next())if(link.equals(it.getAttributes().getAttribute(javax.swing.text.html.HTML.Attribute.HREF)))
             try{return (int)text.modelToView2D(it.getStartOffset()).getY();}catch(Exception ignored){return -1;}
         return -1;
