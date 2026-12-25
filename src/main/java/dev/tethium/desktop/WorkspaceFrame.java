@@ -1252,6 +1252,7 @@ public final class WorkspaceFrame extends JFrame {
     /** An action line clicked: the full command (or tool call) and the start of its output, selectable and copyable. */
     private void showAction(String item){
         String session=selected;if(session==null)return;
+        var known=ChatMarkdown.action(item);if(known!=null&&known.path("colors").isArray()){showDiff(session,item,known.path("title").asText("Правка"));return;}
         io.submit(()->{try{
             var a=host.get("/action?session="+java.net.URLEncoder.encode(session,java.nio.charset.StandardCharsets.UTF_8)+"&item="+java.net.URLEncoder.encode(item,java.nio.charset.StandardCharsets.UTF_8));
             SwingUtilities.invokeLater(()->{
@@ -1259,7 +1260,6 @@ public final class WorkspaceFrame extends JFrame {
                 if(!a.path("cwd").asText().isBlank())meta.append("Каталог: ").append(a.path("cwd").asText()).append("   ");
                 if(a.path("exitCode").isNumber())meta.append("Код выхода: ").append(a.path("exitCode").asInt()).append("   ");
                 if(a.path("durationMs").isNumber())meta.append(String.format(java.util.Locale.ROOT,"Время: %.1f с",a.path("durationMs").asLong()/1000.0));
-                if(a.path("colors").isArray()){showDiff(a);return;}
                 var command=new JTextArea(a.path("command").asText());command.setEditable(false);command.setLineWrap(true);command.setWrapStyleWord(false);command.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
                 var output=new JTextArea(a.path("output").asText().isBlank()?"(вывод пуст или не сохранён)":a.path("output").asText());output.setEditable(false);output.setLineWrap(true);output.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
                 var panel=new JPanel(new BorderLayout(0,8));
@@ -1272,15 +1272,10 @@ public final class WorkspaceFrame extends JFrame {
             });
         }catch(Exception e){SwingUtilities.invokeLater(()->error(e));}});
     }
-    /** An edit in a window of its own: long lines scroll sideways instead of wrapping. */
-    private void showDiff(JsonNode a){
-        var pane=new JTextPane(){@Override public boolean getScrollableTracksViewportWidth(){return getUI().getPreferredSize(this).width<=getParent().getWidth();}};
-        pane.setEditable(false);pane.setBackground(Theme.SIDEBAR);pane.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));DiffColors.paint(pane,a.path("command").asText(),a.path("colors"));
-        var scroll=new JScrollPane(pane);scroll.setPreferredSize(new Dimension(Math.min(1000,Math.max(600,getWidth()-120)),Math.min(680,Math.max(400,getHeight()-200))));scroll.getVerticalScrollBar().setUnitIncrement(36);
-        var panel=new JPanel(new BorderLayout(0,8));panel.add(scroll);String output=a.path("output").asText();
-        if(!output.isBlank()){var problem=new JTextArea(output);problem.setEditable(false);problem.setLineWrap(true);problem.setWrapStyleWord(true);problem.setRows(3);panel.add(new JScrollPane(problem),BorderLayout.SOUTH);}
-        Object[] options={"Скопировать дифф","Закрыть"};
-        if(JOptionPane.showOptionDialog(this,panel,a.path("title").asText("Правка"),JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,options,options[1])==0)Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(a.path("command").asText()),null);
+    /** An edit opens in the diff window, which asks for the whole files itself. */
+    private void showDiff(String session,String item,String title){
+        String query="&session="+java.net.URLEncoder.encode(session,java.nio.charset.StandardCharsets.UTF_8)+"&item="+java.net.URLEncoder.encode(item,java.nio.charset.StandardCharsets.UTF_8);
+        DiffWindow.open(this,title,()->host.get("/action?files=quick"+query),()->host.get("/action?files=true"+query),path->openLink(path.toString()));
     }
     private void copyChatImage(String source){
         String id=selected;Path directory=id!=null&&sessions.containsKey(id)?Path.of(sessions.get(id).path("directory").asText()):Path.of(".");

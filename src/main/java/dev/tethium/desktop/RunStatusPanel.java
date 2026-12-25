@@ -218,7 +218,8 @@ final class RunStatusPanel extends JPanel {
             phase.setText(session.path("phase").asText("Работает") + " · " + duration(elapsed) + " · действий: " + progress.path("completedActions").asInt());
             phase.setToolTipText(phase.getText());
             String text = progress.path("detail").asText("Подключаем исполнителя");
-            if (silence >= 20) text = "Без новых событий " + duration(silence) + " · " + text;
+            // How long this very thing has been going on; without a running action the wait is for the model.
+            if (silence >= 20) text += " · уже " + duration(silence) + (silence >= 60 && progress.path("pendingActions").asInt() == 0 ? " (на длинном разговоре так бывает)" : "");
             detail.setText(text); detail.setToolTipText(text);
             var lines = new StringBuilder(); for (var item : progress.path("recent")) { if (!lines.isEmpty()) lines.append('\n'); lines.append(item.asText()); }
             String updated = lines.isEmpty() ? "Завершённых действий пока нет" : lines.toString();

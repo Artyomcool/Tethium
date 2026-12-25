@@ -83,6 +83,19 @@ public final class ProtocolFixture {
         }
         output(Json.object("type", "stream_event", "event", Json.object("type", "content_block_start", "index", 0, "content_block", Json.object("type", "text", "text", ""))));
         output(Json.object("type", "stream_event", "event", Json.object("type", "content_block_delta", "delta", Json.object("type", "text_delta", "text", "Hello world"))));
+        if (mode.equals("claude-slow-steer")) {
+            // "Now": the interrupted turn ends, the message is echoed, and the first word of its answer takes its time.
+            String line, message = null; while ((line = input.readLine()) != null) {
+                var sent = Json.parse(line); if (sent.path("type").asText().equals("user")) { message = sent.path("message").path("content").get(0).path("text").asText(); continue; }
+                if (!sent.path("request").path("subtype").asText().equals("interrupt")) continue;
+                output(Json.object("type", "result", "subtype", "error_during_execution", "is_error", true, "num_turns", 1, "session_id", session));
+                output(Json.object("type", "user", "isReplay", true, "message", Json.object("role", "user", "content", List.of(Json.object("type", "text", "text", message))), "session_id", session));
+                Thread.sleep(2500);
+                output(Json.object("type", "stream_event", "event", Json.object("type", "content_block_delta", "delta", Json.object("type", "text_delta", "text", "Late answer"))));
+                output(Json.object("type", "result", "subtype", "success", "is_error", false, "num_turns", 1, "result", "Late answer", "session_id", session)); return;
+            }
+            return;
+        }
         if (mode.equals("claude-cancel")) {
             // The adapter must interrupt through the control channel instead of killing the process.
             String line; while ((line = input.readLine()) != null) {

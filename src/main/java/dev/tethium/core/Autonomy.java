@@ -7,6 +7,8 @@ import java.util.*;
 /** Explicit, goal-bound continuation. This is application policy, never a fabricated user reply. */
 public final class Autonomy {
     public static final String PREFIX="[Tethium autonomous continuation; not a new user message]\n";
+    /** What the person sees instead of the instruction to the model. */
+    public static final String SHOWN="Автопродолжение: включена автономная работа, поэтому сессия сама берётся за следующий шаг.";
     private Autonomy(){}
     public static String continuation(){return PREFIX+"Продолжай текущую цель автономно. Проверь результаты предыдущего запуска и выполни следующий полезный шаг. Не спрашивай разрешения просто продолжить. Если цель достигнута, вызови session_autonomy с action=complete и кратким результатом; если есть настоящий блокер — action=blocked с причиной. Не придумывай новую цель после завершения.";}
     public static String context(JsonNode state){

@@ -9,7 +9,7 @@ import javax.swing.undo.UndoManager;
 final class PromptInput extends JTextArea {
     private final UndoManager undo = new UndoManager();
     PromptInput() {
-        super(2, 20); getAccessibleContext().setAccessibleName("Сообщение Codex");
+        super(2, 20); getAccessibleContext().setAccessibleName("Сообщение");
         getDocument().addUndoableEditListener(undo);
         bind(KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK, "undo", () -> { if (isEditable() && undo.canUndo()) undo.undo(); });
         bind(KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK, "redo", () -> { if (isEditable() && undo.canRedo()) undo.redo(); });
@@ -26,6 +26,6 @@ final class PromptInput extends JTextArea {
         if (!getText().isEmpty()) return;
         var paint = (Graphics2D) g.create(); paint.setFont(getFont()); paint.setColor(Theme.MUTED);
         paint.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        var insets = getInsets(); paint.drawString("Сообщение Codex…", insets.left, insets.top + paint.getFontMetrics().getAscent()); paint.dispose();
+        var insets = getInsets(); paint.drawString(getClientProperty("JTextArea.placeholderText") instanceof String hint ? hint : "Сообщение…", insets.left, insets.top + paint.getFontMetrics().getAscent()); paint.dispose();
     }
 }

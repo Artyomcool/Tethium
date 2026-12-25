@@ -150,6 +150,14 @@ class AdapterProtocolTest {
         assertEquals("", result.text());
         assertEquals(1, events.stream().filter(e -> e.type().equals("finished")).count());
     }
+    @Test void aMessageSentNowIsAnsweredHoweverLateTheFirstWordComes() throws Exception {
+        var wait = ClaudeAdapter.unreadWait; ClaudeAdapter.unreadWait = Duration.ofSeconds(1);
+        try {
+            var cancel = new Cancellation(); var sent = new boolean[1];
+            var result = new ClaudeAdapter(command("claude-slow-steer")).run(new AgentAdapter.Request(root, "hello", "claude-thread", null, null, null, Duration.ofSeconds(14)), e -> { if (e.type().equals("text") && !sent[0]) { sent[0] = true; assertTrue(cancel.steer(new Cancellation.Steer("why?", List.of()))); } }, cancel);
+            assertEquals(AgentAdapter.Status.COMPLETED, result.status()); assertEquals("Hello world\n\nLate answer", result.text());
+        } finally { ClaudeAdapter.unreadWait = wait; }
+    }
     @Test void claudeCommandItemsPreferTheModelsOwnDescription() {
         var item = ClaudeAdapter.toolItem(Json.object("id", "t1", "name", "Bash", "input", Json.object("command", "git status --short && git diff --stat", "description", "Show working tree status")));
         assertEquals("Show working tree status", item.path("command").asText());

@@ -71,8 +71,8 @@ public final class DiffText {
         char sign = line.isEmpty() ? ' ' : line.charAt(0); String code = line.isEmpty() ? "" : line.substring(1);
         if (sign == '+' || sign == '-') color(start, line.length() + 1, sign == '+' ? ADDED : REMOVED);
         // A comment or text block opened in removed lines does not reach into the added ones, and the other way round.
-        if (sign == '-') before.line(code, start + 1, this);
-        else { if (sign != '+') before.line(code, start + 1, null); after.line(code, start + 1, this); }
+        if (sign == '-') before.line(code, start + 1, this::color);
+        else { if (sign != '+') before.line(code, start + 1, null); after.line(code, start + 1, this::color); }
     }
     private void meta(String line) { int start = text.length(); if (add(line)) color(start, line.length(), META); }
     private boolean add(String line) {
@@ -81,6 +81,18 @@ public final class DiffText {
         text.append(line).append('\n'); return true;
     }
     private void color(int start, int length, int kind) { colors.add(start).add(length).add(kind); }
+    private interface Sink { void color(int start, int length, int kind); }
+    /** Colours of a whole file, one array of {start, length, kind} triples per line; null for a line without any. */
+    public static int[][] colors(String path, List<String> lines) {
+        var highlighter = new Highlighter(Syntax.of(path)); var result = new int[lines.size()][]; var found = new int[1][]; var size = new int[1];
+        found[0] = new int[96];
+        Sink sink = (start, length, kind) -> {
+            if (size[0] + 3 > found[0].length) found[0] = java.util.Arrays.copyOf(found[0], found[0].length * 2);
+            found[0][size[0]++] = start; found[0][size[0]++] = length; found[0][size[0]++] = kind;
+        };
+        for (int i = 0; i < result.length; i++) { size[0] = 0; highlighter.line(lines.get(i), 0, sink); if (size[0] > 0) result[i] = java.util.Arrays.copyOf(found[0], size[0]); }
+        return result;
+    }
 
     /** Just enough of a language to colour it: words, comments and strings. */
     private record Syntax(Set<String> keywords, List<String> comments, String open, String close, String quotes, boolean triple, boolean types, boolean markup) {
@@ -118,7 +130,7 @@ public final class DiffText {
     private static final class Highlighter {
         private final Syntax syntax; private String end; private int endKind;
         Highlighter(Syntax syntax) { this.syntax = syntax; }
-        void line(String code, int base, DiffText out) {
+        void line(String code, int base, Sink out) {
             if (syntax == Syntax.PLAIN) return;
             int i = 0, n = code.length();
             if (end != null) i = until(code, 0, 0, base, out);
@@ -158,7 +170,7 @@ public final class DiffText {
                 i++;
             }
         }
-        private int until(String code, int from, int search, int base, DiffText out) {
+        private int until(String code, int from, int search, int base, Sink out) {
             int close = code.indexOf(end, search), to = close < 0 ? code.length() : close + end.length();
             mark(out, base, from, to, endKind); if (close >= 0) end = null; return to;
         }
@@ -169,6 +181,6 @@ public final class DiffText {
             return -1;
         }
         private static boolean word(char c) { return c == '_' || c == '$' || Character.isLetterOrDigit(c); }
-        private static void mark(DiffText out, int base, int from, int to, int kind) { if (out != null && to > from) out.color(base + from, to - from, kind); }
+        private static void mark(Sink out, int base, int from, int to, int kind) { if (out != null && to > from) out.color(base + from, to - from, kind); }
     }
 }

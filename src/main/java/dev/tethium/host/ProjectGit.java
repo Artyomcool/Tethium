@@ -68,7 +68,7 @@ final class ProjectGit {
     }
 
     /** Runs git with UTF-8 paths and a size cap; differencesAreSuccess: `diff --no-index` exits with 1 when files differ. */
-    private static String git(Path root, boolean differencesAreSuccess, String... args) throws Exception {
+    static String git(Path root, boolean differencesAreSuccess, String... args) throws Exception {
         var command = new ArrayList<String>(List.of("git", "-c", "core.quotepath=false", "-c", "color.ui=false")); command.addAll(List.of(args));
         var builder = new ProcessBuilder(command).directory(root.toFile());
         builder.environment().put("GIT_TERMINAL_PROMPT", "0"); builder.environment().put("GIT_PAGER", "cat"); builder.environment().put("LC_ALL", "C.UTF-8");

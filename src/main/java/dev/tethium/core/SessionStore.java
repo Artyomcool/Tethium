@@ -644,6 +644,24 @@ public final class SessionStore implements AutoCloseable {
         var config=new org.sqlite.SQLiteConfig();config.setReadOnly(true);config.setBusyTimeout(5000);
         try(var connection=DriverManager.getConnection("jdbc:sqlite:"+database,config.toProperties())){return actionItem(connection,sessionId,itemId);}
     }
+    /** Edits the session finished after this step whose record names the file, newest first; at most 150. */
+    public List<JsonNode> laterEdits(String sessionId,String itemId,String fileName)throws Exception{
+        var config=new org.sqlite.SQLiteConfig();config.setReadOnly(true);config.setBusyTimeout(5000);var found=new ArrayList<JsonNode>();
+        String step="\"id\":\""+itemId+"\"",name=Json.MAPPER.writeValueAsString(fileName);name=name.substring(1,name.length()-1);
+        try(var connection=DriverManager.getConnection("jdbc:sqlite:"+database,config.toProperties())){
+            var runs=new ArrayList<String>();
+            try(var q=connection.prepareStatement("SELECT id FROM runs WHERE session_id=? ORDER BY rowid DESC LIMIT 400")){q.setString(1,sessionId);try(var r=q.executeQuery()){while(r.next())runs.add(r.getString(1));}}
+            for(String run:runs)try(var q=connection.prepareStatement("SELECT payload FROM events WHERE run_id=? AND type='item/completed' AND (instr(payload,?)>0 OR instr(payload,'\"fileChange\"')>0 AND instr(payload,?)>0) ORDER BY sequence DESC")){
+                q.setString(1,run);q.setString(2,step);q.setString(3,name);
+                try(var r=q.executeQuery()){while(r.next()){
+                    var item=Json.parse(r.getString(1)).path("params").path("item");
+                    if(item.path("id").asText().equals(itemId)||found.size()>=150)return found;
+                    if(item.path("type").asText().equals("fileChange")&&!item.path("status").asText().equals("failed"))found.add(item);
+                }}
+            }
+        }
+        return found;
+    }
     /** The session's Claude conversation, read past the store's lock like the step itself; null when it never ran on Claude. */
     public String claudeConversation(String sessionId)throws SQLException{
         var config=new org.sqlite.SQLiteConfig();config.setReadOnly(true);config.setBusyTimeout(5000);

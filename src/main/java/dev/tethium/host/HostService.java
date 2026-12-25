@@ -183,7 +183,7 @@ public final class HostService implements AutoCloseable {
             case "/reminders" -> reminderState();
             case "/state" -> snapshot(query(uri, "session"),"window".equals(query(uri,"history")));
             case "/history/index" -> historyIndex(query(uri,"session"),"true".equals(query(uri,"gallery")),query(uri,"open"));
-            case "/action" -> actionDetails(query(uri,"session"),query(uri,"item"));
+            case "/action" -> actionDetails(query(uri,"session"),query(uri,"item"),query(uri,"files"));
             case "/history/page" -> historyPage(query(uri,"session"),Integer.parseInt(query(uri,"first")),Integer.parseInt(query(uri,"count")),"true".equals(query(uri,"gallery")),query(uri,"open"));
             case "/messages" -> messagesBefore(query(uri,"session"),query(uri,"before")==null?Long.MAX_VALUE:Long.parseLong(query(uri,"before")),query(uri,"count")==null?100:Integer.parseInt(query(uri,"count")));
             case "/trash" -> trashList();
@@ -546,7 +546,8 @@ public final class HostService implements AutoCloseable {
         return result;
     }
     /** What an action line stands for: the full command (or tool call) and the start of its output. */
-    private JsonNode actionDetails(String session,String itemId)throws Exception{
+    /** @param files null: without the files; "quick": without looking through git, so at once */
+    private JsonNode actionDetails(String session,String itemId,String files)throws Exception{
         var item=store.actionItem(session,itemId);
         if(item==null||item.isMissingNode())throw new NoSuchElementException("Шаг не найден: возможно, он из запуска до этого обновления");
         String type=item.path("type").asText();
@@ -578,7 +579,10 @@ public final class HostService implements AutoCloseable {
         // A finished edit only says that it is done; a failed one says why.
         if(output.isBlank()&&step!=null&&(colors==null||step.failed()))output=step.output();
         if(output.length()>20000)output=output.substring(0,20000)+"\n… (обрезано)";
-        return Json.object("type",type,"title",dev.tethium.core.ActionLines.label(item),"colors",colors,"command",colors==null&&command.length()>40000?command.substring(0,40000)+"\n…":command,
+        // The diff window asks for the files as well, whole when they can still be found.
+        JsonNode whole=null;
+        if(files!=null&&item.path("changes").size()>0){String conversation=store.claudeConversation(session);whole=new StepFiles(id->ClaudeTranscript.find(ClaudeMemory.defaultHome(),conversation,id),name->store.laterEdits(session,itemId,name),store.get(session).directory().toString(),!files.equals("quick")).of(item);}
+        return Json.object("files",whole,"type",type,"title",dev.tethium.core.ActionLines.label(item),"colors",colors,"command",colors==null&&command.length()>40000?command.substring(0,40000)+"\n…":command,
                 "output",output,"status",item.path("status").asText(""),"exitCode",item.path("exitCode").isNumber()?item.path("exitCode").asInt():null,
                 "durationMs",item.path("durationMs").isNumber()?item.path("durationMs").asLong():null,"cwd",item.path("cwd").asText(""));
     }

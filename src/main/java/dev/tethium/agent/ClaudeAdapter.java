@@ -28,6 +28,11 @@ public final class ClaudeAdapter implements AgentAdapter {
         catch (Exception unreadable) { }
         return DEFAULT_MODEL;
     }
+    /**
+     * How long an ended turn waits for Claude Code to take a message sent meanwhile. Once taken, it is answered without this limit.
+     * Generous, because giving up loses the user's message: a minute was not enough for a conversation of 360 thousand tokens.
+     */
+    static Duration unreadWait = Duration.ofMinutes(10);
     @Override public Provider provider() { return Provider.CLAUDE; }
     @Override public List<String> executable() { return executable; }
 
@@ -102,7 +107,7 @@ public final class ClaudeAdapter implements AgentAdapter {
                 if (cancellation.isCancelled() && cancelDeadline == Long.MAX_VALUE) cancelDeadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
                 if (System.nanoTime() > cancelDeadline) return new Result(conversation, Status.CANCELLED, text.toString());
                 // A result arrived while a mid-turn message was still unread; it gets its own turn, but never wait for ever.
-                if (resultWaitSince != 0 && System.nanoTime() - resultWaitSince > Duration.ofSeconds(60).toNanos()) { synchronized (steered) { closing[0] = true; } events.accept(new Event("finished", "completed", Json.object())); return new Result(conversation, Status.COMPLETED, text.toString()); }
+                if (resultWaitSince != 0 && System.nanoTime() - resultWaitSince > unreadWait.toNanos()) { synchronized (steered) { closing[0] = true; } events.accept(new Event("finished", "completed", Json.object())); return new Result(conversation, Status.COMPLETED, text.toString()); }
                 var message = process.next(Duration.ofMillis(250));
                 if (message == null) continue;
                 String type = Json.text(message, "type");
@@ -151,7 +156,11 @@ public final class ClaudeAdapter implements AgentAdapter {
                         }
                     }
                     case "user" -> {
-                        if (message.path("isReplay").asBoolean()) for (var block : message.path("message").path("content")) if (block.path("type").asText().equals("text")) synchronized (steered) { steered.remove(block.path("text").asText()); }
+                        if (message.path("isReplay").asBoolean()) for (var block : message.path("message").path("content")) if (block.path("type").asText().equals("text")) synchronized (steered) {
+                            // Taken: from here on this is an ordinary turn. In a long conversation its first word may take minutes, and
+                            // ending the run after one of them left the user's question without any answer.
+                            if (steered.remove(block.path("text").asText()) && steered.isEmpty()) resultWaitSince = 0;
+                        }
                         for (var block : message.path("message").path("content")) if (block.path("type").asText().equals("tool_result")) {
                             var item = started.remove(block.path("tool_use_id").asText());
                             if (item != null) { item = item.deepCopy(); item.put("status", block.path("is_error").asBoolean() ? "failed" : "completed"); events.accept(item("item/completed", item)); }

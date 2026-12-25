@@ -12,7 +12,7 @@ final class RunActivity {
     private final Map<String, String> pending = new LinkedHashMap<>();
     private final Set<String> completed = new HashSet<>();
     private final ArrayDeque<String> recent = new ArrayDeque<>();
-    private String detail = "Ожидает свободного исполнителя";
+    private String detail = "Ожидает свободного исполнителя", executor = "Исполнитель";
     RunActivity() { this(System.currentTimeMillis()); }
     RunActivity(long startedAt) { this.startedAt=startedAt;this.updatedAt=startedAt; }
 
@@ -23,14 +23,20 @@ final class RunActivity {
 
     synchronized String accept(AgentAdapter.Event event) {
         updatedAt = System.currentTimeMillis();
-        if (event.type().equals("connecting")) { String executor = event.text() == null || event.text().isBlank() ? "Codex" : event.text(); detail = "Запускает " + executor + " и подключает разговор"; return "Подключение " + executor; }
-        if (event.type().equals("conversation")) { detail = "Контекст подключён"; return "Работает"; }
-        if (event.type().equals("text")) return "Отвечает";
+        if (event.type().equals("connecting")) { executor = event.text() == null || event.text().isBlank() ? "Codex" : event.text(); detail = "Запускает " + executor + " и подключает разговор"; return "Подключение " + executor; }
+        // Every line says who is being waited for, so a long silence is not a riddle.
+        if (event.type().equals("conversation")) { detail = executor + " получил запрос, читает разговор и ещё не начал отвечать"; return "Ждём " + executor; }
+        if (event.type().equals("text")) {
+            // A bare line break comes between two parts of an answer, also after a message sent "now" stopped the first one.
+            boolean words = event.text() != null && !event.text().isBlank(); if (pending.isEmpty()) detail = words ? "Пишет ответ" : executor + " готовит продолжение ответа";
+            return words ? "Отвечает" : null;
+        }
+        if (event.type().equals("thinking")) { if (pending.isEmpty()) detail = executor + " думает"; return pending.isEmpty() ? "Обдумывает" : null; }
         if (!event.type().equals("item/started") && !event.type().equals("item/completed")) return null;
         var item = event.raw().path("params").path("item");
         String type = item.path("type").asText(), id = item.path("id").asText();
         String label = label(item);
-        if (label.isEmpty()) return type.equals("reasoning") && pending.isEmpty() ? "Обдумывает" : null;
+        if (label.isEmpty()) { if (!type.equals("reasoning") || !pending.isEmpty()) return null; detail = executor + (event.type().equals("item/started") ? " думает" : " решает, что делать дальше"); return "Обдумывает"; }
         if (event.type().equals("item/started")) {
             pending.put(id, label); detail = label;
             return type.equals("commandExecution") ? "Выполняет команду" : type.equals("fileChange") ? "Изменяет файлы" : "Работает";
@@ -42,8 +48,8 @@ final class RunActivity {
             recent.addLast((failed ? "Ошибка · " : "Готово · ") + label);
             while (recent.size() > 4) recent.removeFirst();
         }
-        detail = pending.isEmpty() ? recent.getLast() : pending.values().iterator().next();
-        return "Работает";
+        detail = pending.isEmpty() ? recent.getLast() + " — " + executor + " решает, что делать дальше" : pending.values().iterator().next();
+        return pending.isEmpty() ? "Обдумывает" : "Работает";
     }
     /** One human line per tool call, shared by the status panel and the dialog. */
     static String label(JsonNode item) { return dev.tethium.core.ActionLines.label(item); }

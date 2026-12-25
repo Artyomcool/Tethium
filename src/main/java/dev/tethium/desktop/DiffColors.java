@@ -3,9 +3,6 @@ package dev.tethium.desktop;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.tethium.core.DiffText;
 import java.awt.Color;
-import javax.swing.JTextPane;
-import javax.swing.text.SimpleAttributeSet;
-import javax.swing.text.StyleConstants;
 
 /** Paints the colours the core sends with a diff ({start, length, kind} triples over its text). */
 final class DiffColors {
@@ -28,7 +25,7 @@ final class DiffColors {
             run.run(from, to, text(fore[from]), back[from] == DiffText.ADDED ? ADDED : back[from] == DiffText.REMOVED ? REMOVED : null); from = to;
         }
     }
-    private static Color text(int kind) {
+    static Color text(int kind) {
         return switch (kind) {
             case DiffText.ADDED -> new Color(0x7ee2a0); case DiffText.REMOVED -> new Color(0xff9a9a); case DiffText.META -> Theme.MUTED;
             case DiffText.COMMENT -> new Color(0x8a93a5); case DiffText.STRING -> new Color(0xe3c78a); case DiffText.NUMBER -> new Color(0xf0a878);
@@ -51,13 +48,5 @@ final class DiffColors {
     private static void endLine(StringBuilder out, StringBuilder line, Color[] side) {
         String look = side[0] == null ? "same" : side[0].equals(ADDED) ? "added" : "removed";
         out.append("<div class='").append(look).append("'><pre>").append(line.isEmpty() ? "&nbsp;" : line).append("</pre></div>"); line.setLength(0); side[0] = null;
-    }
-    static void paint(JTextPane pane, String text, JsonNode colors) {
-        pane.setText(text); var document = pane.getStyledDocument();
-        runs(text, colors, (from, to, color, back) -> {
-            var look = new SimpleAttributeSet(); StyleConstants.setForeground(look, color); if (back != null) StyleConstants.setBackground(look, back);
-            document.setCharacterAttributes(from, to - from, look, false);
-        });
-        pane.setCaretPosition(0);
     }
 }
