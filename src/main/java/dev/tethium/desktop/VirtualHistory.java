@@ -162,7 +162,8 @@ final class VirtualHistory implements AutoCloseable {
                 String held=heldLink;heldLink=null;int heldY=linkY(held),onScreen=Math.max(8,text.getY()+heldY-scroll.getVerticalScrollBar().getValue());
                 first=start;end=start+page.path("entries").size();renderedVersion=version;visibleHtml=rendered;text.renderingPage=true;text.setText(rendered);int height=layoutText(width);
                 reindex();text.setBounds(0,prefix[first],width,height);text.setVisible(true);int linkNow=heldY<0?-1:linkY(held);
-                if(linkNow>=0){restore(saved,Math.max(0,text.getY()+linkNow-onScreen),true);navigation.stayHere();}
+                // At the very end the chat stays at the end, whatever unfolds; only a reader further up keeps the clicked line in place.
+                if(linkNow>=0&&!saved.tail()){restore(saved,Math.max(0,text.getY()+linkNow-onScreen),true);navigation.stayHere();}
                 else restore(saved,anchoredY(textAnchor,fromBottom(prefix[Math.min(anchor,entries.size())]+offset)));surface.repaint();trace.event("history.page.applied","first",first,"end",end,"height",height);SwingUtilities.invokeLater(()->{text.renderingPage=false;trace.event("history.page.settled");});
                 debounce.restart();
             });
@@ -200,7 +201,7 @@ final class VirtualHistory implements AutoCloseable {
     }
     /** Renders the shown rows again, e.g. after a thought was folded or unfolded; the position is kept. */
     void rerender(){rerender(null);}
-    /** The clicked link stays where it is on the screen: what unfolds goes below it. A page rendered before the click is dropped. */
+    /** The clicked link stays where it is on the screen unless the chat is at its end. A page rendered before the click is dropped. */
     void rerender(String clicked){if(closed)return;heldLink=clicked;synchronized(htmlCache){htmlCache.clear();}request++;pageLoading=false;renderedVersion="";debounce.restart();}
     private String heldLink;
     /** Vertical place of a link in the shown document, or -1. A thought counts from its first line: its link moves to the end when unfolded. */

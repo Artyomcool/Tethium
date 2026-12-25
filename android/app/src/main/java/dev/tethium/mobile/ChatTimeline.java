@@ -141,11 +141,11 @@ final class ChatTimeline extends FrameLayout {
             ACTIONS.put(id,shown);refresh(view);
         });
     }
-    /** Shows one message again after a tap in it. Its top stays where it is, so what unfolds goes below the tapped line. */
+    /** Shows one message again after a tap in it. At the end the chat stays at the end; further up the message's top stays in place. */
     private void refresh(View view){
         boolean inLive=view==liveText;View card=inLive?live:null;long key=LIVE;
         if(!inLive)for(var entry:anchors.entrySet())if(view.getParent()==entry.getValue()){card=entry.getValue();key=entry.getKey();}
-        if(card!=null){follow=false;anchorKey=key;anchorOffset=edge()-topOf(card);}
+        if(card!=null&&!follow){anchorKey=key;anchorOffset=edge()-topOf(card);}
         if(inLive){if(lastStreaming!=null)renderLive(lastStreaming);}
         else if(view.getTag() instanceof String source)render((TextView)view,narration(source));
     }
