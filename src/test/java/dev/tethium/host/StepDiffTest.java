@@ -42,7 +42,7 @@ class StepDiffTest {
         Files.writeString(project.resolve(conversation + ".jsonl"), call("toolu_1", "{\"old_string\":\"a\",\"new_string\":\"b\"}")
                 + result("toolu_1", ",\"toolUseResult\":{\"structuredPatch\":[{\"oldStart\":3,\"oldLines\":1,\"newStart\":3,\"newLines\":1,\"lines\":[\"-a\",\"+b\"]}]}")
                 + "{\"note\":\"" + "x".repeat(200_000) + "\"}\n" + call("toolu_2", "{\"content\":\"one\\ntwo\\n\"}") + result("toolu_2", ",\"toolUseResult\":{\"type\":\"create\",\"content\":\"one\\ntwo\\n\",\"structuredPatch\":[]}")
-                + call("toolu_3", "{\"command\":\"ls\"}") + result("toolu_3", ",\"toolUseResult\":{\"stdout\":\"file\",\"stderr\":\"\"}") + call("toolu_4", "{\"old_string\":\"p\",\"new_string\":\"q\"}"));
+                + call("toolu_3", "{\"command\":\"ls\"}") + result("toolu_3", ",\"toolUseResult\":{\"stdout\":\"file\",\"stderr\":\"\"}") + call("toolu_3", "{\"command\":\"ls\"}").replace("\"type\":\"assistant\"", "\"type\":\"api-request-blob\"") + call("toolu_4", "{\"old_string\":\"p\",\"new_string\":\"q\"}"));
         Files.writeString(project.resolve("older-one.jsonl"), call("toolu_0", "{\"command\":\"pwd\"}") + result("toolu_0", ""));
         assertEquals("Изменён x.txt\n@@ -3,1 +3,1 @@\n-a\n+b", text(conversation, "toolu_1"));
         assertEquals("Новый файл x.txt\n+one\n+two", text(conversation, "toolu_2"));

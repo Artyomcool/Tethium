@@ -48,6 +48,8 @@ final class ClaudeTranscript {
                 if (hit < 0) return result == null ? null : new Step(Json.MAPPER.missingNode(), result, output, failed);
                 long start = lastIndexOf(file, new byte[]{'\n'}, hit) + 1; before = start;
                 JsonNode line; try { line = Json.parse(line(file, start)); } catch (Exception broken) { continue; }
+                // Service lines ("api-request-blob" and the like) repeat the call after its result.
+                if (!Set.of("user", "assistant").contains(line.path("type").asText())) continue;
                 for (var block : line.path("message").path("content")) {
                     if (block.path("type").asText().equals("tool_result") && block.path("tool_use_id").asText().equals(toolId)) {
                         result = line.path("toolUseResult"); output = output(result, block.path("content")); failed = block.path("is_error").asBoolean();
