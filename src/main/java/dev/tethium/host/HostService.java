@@ -434,9 +434,12 @@ public final class HostService implements AutoCloseable {
                 var queue=store.queued(id);if(head&&queue.isEmpty())throw new IllegalStateException("Очередь уже пуста");
                 String prompt=head?queue.getFirst().prompt():ImageAttachments.append(body.path("prompt").asText(),body.path("images"));
                 var run=running.get(id);
-                if(run!=null&&!run.stopping&&!run.cancellation.isCancelled()&&run.cancellation.steer(new Cancellation.Steer(prompt,ImageAttachments.paths(prompt)))){
+                if(run!=null&&!run.stopping&&!run.cancellation.isCancelled()&&run.cancellation.steer(new Cancellation.Steer(prompt+"\n\n[Tethium: the user sent this while you were working. Answer it in your reply text first — briefly, in the user's language — then continue.]",ImageAttachments.paths(prompt)))){
                     // Taken into the turn in progress: it is the user's message in the history from now on.
                     if(head)store.removeQueued(id,queue.getFirst().id());
+                    // What the run wrote so far goes above the message, the rest of the run below it: the message appears at
+                    // the bottom where it was typed, not above the whole run's text.
+                    store.publishRunOutput(id);synchronized(run.text){run.text.setLength(0);}
                     store.appendInput(id,prompt);
                     if(!head&&!keepDraft){store.draft(id,"");store.draftImages(id,Json.MAPPER.createArrayNode());}
                     var result=Json.object("delivered","running");store.rememberInterrupt(id,requestId,result);bump();return result;

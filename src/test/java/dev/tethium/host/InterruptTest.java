@@ -36,7 +36,8 @@ class InterruptTest {
             var command=Json.object("requestId","now-1","prompt","fix-now");
             var receipt=c.post("/sessions/"+parent+"/interrupt",command);
             assertEquals("running",receipt.path("delivered").asText(),receipt.toString());
-            assertTrue(steered.poll(5,TimeUnit.SECONDS).endsWith("fix-now"));
+            var delivered=steered.poll(5,TimeUnit.SECONDS);
+            assertTrue(delivered.startsWith("fix-now")&&delivered.contains("Answer it in your reply text first"),delivered);
             assertEquals(receipt,c.post("/sessions/"+parent+"/interrupt",command),"a repeated request is not delivered twice");
             assertNull(steered.poll(200,TimeUnit.MILLISECONDS));
             assertTrue(session(c,parent).path("running").asBoolean());assertTrue(session(c,child).path("running").asBoolean());
@@ -46,6 +47,35 @@ class InterruptTest {
             assertTrue(recorded,"the delivered message is the user's message in the history");
             finish.countDown();await(()->!session(c,parent).path("running").asBoolean()&&!session(c,child).path("running").asBoolean());
             assertEquals(0,cancelled.get());
+        }
+    }
+    /** The run's text before a "now" message is published above it and the rest follows below, nothing doubled. */
+    @Test void nowSplitsTheRunTextAroundTheMessage() throws Exception {
+        var steered=new LinkedBlockingQueue<String>();var finish=new CountDownLatch(1);
+        var adapter=new AgentAdapter(){
+            public Provider provider(){return Provider.CODEX;}
+            public Result run(Request request,Consumer<Event> events,Cancellation cancel) throws Exception {
+                cancel.onSteer(message->steered.add(message.text()));
+                events.accept(new Event("text","BEFORE-PART",Json.object()));
+                assertTrue(steered.poll(5,TimeUnit.SECONDS)!=null);
+                events.accept(new Event("text"," AFTER-PART",Json.object()));
+                assertTrue(finish.await(5,TimeUnit.SECONDS));
+                return new Result("thread",Status.COMPLETED,"BEFORE-PART AFTER-PART");
+            }
+        };
+        try(var host=new HostService(root,adapter);var c=new HostClient(host.descriptor())) {
+            String project=c.post("/projects",Json.object("path",root.toString())).path("id").asText();
+            String id=c.post("/sessions",Json.object("projectId",project)).path("id").asText();
+            c.post("/sessions/"+id+"/run",Json.object("prompt","work"));
+            await(()->session(c,id).path("running").asBoolean());Thread.sleep(300);
+            assertEquals("running",c.post("/sessions/"+id+"/interrupt",Json.object("requestId","now-split","prompt","MID-MESSAGE")).path("delivered").asText());
+            Thread.sleep(300);finish.countDown();await(()->!session(c,id).path("running").asBoolean());
+            var texts=new java.util.ArrayList<String>();
+            for(var m:c.get("/state?session="+id).path("conversation").path("messages"))if(!m.path("role").asText().equals("system"))texts.add(m.path("role").asText()+":"+m.path("text").asText().strip());
+            int before=-1,mid=-1,after=-1;
+            for(int i=0;i<texts.size();i++){String t=texts.get(i);if(t.startsWith("assistant:")&&t.contains("BEFORE-PART"))before=i;if(t.startsWith("user:")&&t.endsWith("MID-MESSAGE"))mid=i;if(t.startsWith("assistant:")&&t.contains("AFTER-PART"))after=i;}
+            assertTrue(before>=0&&mid>before&&after>mid,texts.toString());
+            assertFalse(texts.get(after).contains("BEFORE-PART"),"the part above the message is not repeated: "+texts);
         }
     }
     /** An executor that cannot take a message mid-turn gets it first, right after its turn, still without stopping it. */

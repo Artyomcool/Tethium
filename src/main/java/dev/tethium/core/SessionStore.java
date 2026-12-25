@@ -53,6 +53,7 @@ public final class SessionStore implements AutoCloseable {
             s.execute("UPDATE preferences SET access='danger-full-access' WHERE access<>'danger-full-access'");
             s.execute("CREATE TABLE IF NOT EXISTS run_progress(run_id TEXT PRIMARY KEY REFERENCES runs(id), session_id TEXT NOT NULL, output TEXT NOT NULL DEFAULT '')");
             s.execute("CREATE TABLE IF NOT EXISTS project_collapsed(project_id TEXT PRIMARY KEY)");
+            s.execute("CREATE TABLE IF NOT EXISTS run_published(run_id TEXT PRIMARY KEY,chars INTEGER NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS image_usage(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,project_id TEXT,session_id TEXT,model TEXT,size TEXT,quality TEXT,count INTEGER NOT NULL,cost REAL NOT NULL,estimated INTEGER NOT NULL,path TEXT,prompt TEXT)");
             s.execute("CREATE TABLE IF NOT EXISTS cascade_pauses(session_id TEXT PRIMARY KEY,origin TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS quota_guards(provider TEXT PRIMARY KEY,threshold INTEGER NOT NULL,until INTEGER NOT NULL,tripped INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL)");
@@ -534,13 +535,14 @@ public final class SessionStore implements AutoCloseable {
         boolean owner=connection.getAutoCommit();
         if(owner)connection.setAutoCommit(false);
         try {
-            closeOutput(runId,sessionId);String shown=ActionLines.merge(output(runId),result.text());
+            closeOutput(runId,sessionId);String shown=afterPublished(runId,ActionLines.merge(output(runId),result.text()));
             if (!shown.isEmpty()) {append(sessionId, "assistant", provider.name(), shown);linkRunMessage(runId,sessionId);}
             else saveInterruptedOutput(runId, sessionId, provider);
             if (result.conversationId() != null && result.status() == AgentAdapter.Status.COMPLETED)
                 bind(sessionId, provider, result.conversationId(), deliveredThrough);
             finishRun(runId, result.status().name());
             execute("DELETE FROM run_progress WHERE run_id=?", runId);
+            execute("DELETE FROM run_published WHERE run_id=?", runId);
             if(owner)connection.commit();
         } catch (SQLException | RuntimeException failure) {
             if(owner)rollback(); throw failure;
@@ -616,6 +618,27 @@ public final class SessionStore implements AutoCloseable {
         var narrator=narrators.remove(runId);if(narrator==null)return;
         String end=narrator.finish();if(!end.isEmpty())appendOutput(runId,sessionId,end);
     }
+    /**
+     * A "now" message taken into the running turn: what the run has written so far becomes its own message, so the user's
+     * message sits right after it and the rest of the run follows below instead of the whole run landing after it at the end.
+     */
+    public synchronized void publishRunOutput(String sessionId)throws SQLException{
+        String runId,provider;
+        try(var q=connection.prepareStatement("SELECT id,provider FROM runs WHERE session_id=? AND status='RUNNING' ORDER BY rowid DESC LIMIT 1")){q.setString(1,sessionId);try(var r=q.executeQuery()){if(!r.next())return;runId=r.getString(1);provider=r.getString(2);}}
+        String out=output(runId);int published=publishedChars(runId);
+        String fresh=out.substring(Math.min(published,out.length())).strip();
+        if(!fresh.isEmpty())append(sessionId,"assistant",provider,fresh);
+        execute("INSERT INTO run_published(run_id,chars) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET chars=excluded.chars",runId,out.length());
+    }
+    private int publishedChars(String runId)throws SQLException{
+        try(var q=connection.prepareStatement("SELECT chars FROM run_published WHERE run_id=?")){q.setString(1,runId);try(var r=q.executeQuery()){return r.next()?r.getInt(1):0;}}
+    }
+    /** The run's final text without the part already published at a "now" message. */
+    private String afterPublished(String runId,String shown)throws SQLException{
+        int published=publishedChars(runId);if(published<=0)return shown;
+        String prefix=output(runId);prefix=prefix.substring(0,Math.min(published,prefix.length())).strip();
+        return !prefix.isEmpty()&&shown.startsWith(prefix)?shown.substring(prefix.length()).strip():shown;
+    }
     private void appendOutput(String runId,String sessionId,String piece)throws SQLException{
         execute("INSERT INTO run_progress(run_id,session_id,output) VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET output=run_progress.output || excluded.output",runId,sessionId,piece);
     }
@@ -689,9 +712,10 @@ public final class SessionStore implements AutoCloseable {
         closeOutput(runId,sessionId);
         try (var q = connection.prepareStatement("SELECT output FROM run_progress WHERE run_id=?")) {
             q.setString(1, runId);
-            try (var row = q.executeQuery()) { if (row.next() && !row.getString(1).isEmpty()) {append(sessionId, "assistant", provider.name(), row.getString(1).strip());linkRunMessage(runId,sessionId);} }
+            try (var row = q.executeQuery()) { if (row.next() && !row.getString(1).isEmpty()) {String rest=afterPublished(runId,row.getString(1).strip());if(!rest.isEmpty()){append(sessionId, "assistant", provider.name(), rest);linkRunMessage(runId,sessionId);}} }
         }
         execute("DELETE FROM run_progress WHERE run_id=?", runId);
+        execute("DELETE FROM run_published WHERE run_id=?", runId);
     }
     public synchronized List<Project> projects() throws SQLException {
         var result = new ArrayList<Project>();
