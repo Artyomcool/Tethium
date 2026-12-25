@@ -82,7 +82,10 @@ public final class ActionLines {
     public static String merge(String output, String result) {
         if (!narrated(output)) return result;
         String shown = output.strip();
-        if (result.isBlank() || squeeze(strip(shown)).contains(squeeze(result))) return shown;
+        String said = squeeze(strip(shown)); if (result.isBlank() || said.contains(squeeze(result))) return shown;
+        // The same words with something after them (an error at the end): only that is new. Adding all of it again would put a
+        // second copy of the whole run under what the reader saw last.
+        if (squeeze(result).startsWith(said)) { int at = 0; for (int left = said.length(); left > 0; at++) if (!Character.isWhitespace(result.charAt(at))) left--; result = result.substring(at).strip(); }
         return shown + "\n\n" + result;
     }
     private static boolean narrated(String text) { return text.contains(MARK) || text.contains(THOUGHT_OPEN); }

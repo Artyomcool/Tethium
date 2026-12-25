@@ -93,6 +93,8 @@ class ActionLinesTest {
         assertEquals("\n\n" + M + "x", ActionLines.piece(false, "x")); assertEquals("  \n" + M + "x", ActionLines.piece(true, "x"));
         assertEquals(M + "Команда: a\n\nИтог", ActionLines.merge("\n\n" + M + "Команда: a", "Итог"), "a result the output lacks is added");
         assertEquals("Итог", ActionLines.merge("Комментарий", "Итог"));
+        String thought = shown + "\n\n```thought\nПравило не вывести.\n```\n\n" + M + "Команда: b";
+        assertEquals(thought + "\n\n[diagnostic] stop", ActionLines.merge(thought, "Смотрю.\n\nГотово.\n[diagnostic] stop"), "no second copy of the run under its last thought");
         assertEquals("До\n\nПосле", ActionLines.strip("До\n\n```thought\nмысль\n```\n\nПосле"));
         assertEquals("До", ActionLines.strip("До\n\n```thought\nбез конца"));
     }

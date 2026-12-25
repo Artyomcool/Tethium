@@ -102,7 +102,7 @@ public final class ProtocolFixture {
                 var control = Json.parse(line);
                 if (control.path("type").asText().equals("control_request") && control.path("request").path("subtype").asText().equals("interrupt")) {
                     output(Json.object("type", "control_response", "response", Json.object("subtype", "success", "request_id", control.path("request_id").asText())));
-                    output(Json.object("type", "result", "subtype", "success", "is_error", false, "result", "Hello world", "session_id", session, "terminal_reason", "aborted_streaming")); return;
+                    output(Json.object("type", "result", "subtype", "error_during_execution", "is_error", true, "errors", List.of("[ede_diagnostic] result_type=user stop_reason=tool_use"), "session_id", session, "terminal_reason", "aborted_streaming")); return;
                 }
             }
             return;

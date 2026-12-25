@@ -182,7 +182,8 @@ public final class ClaudeAdapter implements AgentAdapter {
                             if (unread) { resultWaitSince = System.nanoTime(); if (!text.isEmpty() && !text.toString().endsWith("\n\n")) { text.append("\n\n"); events.accept(new Event("text", "\n\n", message)); } continue; }
                         }
                         if (text.isEmpty()) text.append(Json.text(message, "result"));
-                        if (!success) {
+                        // Stopped by the user: what Claude Code reports about the interruption is no part of the answer.
+                        if (!success && !cancellation.isCancelled()) {
                             for (var error : message.path("errors")) text.append(text.isEmpty() ? "" : "\n").append(error.asText());
                             if (text.isEmpty()) { String diagnostic = process.diagnostic().strip(); text.append(diagnostic.isEmpty() ? "Claude завершил ход с ошибкой (" + message.path("subtype").asText() + ")." : diagnostic); }
                         }
