@@ -179,5 +179,7 @@ final class VirtualHistory implements AutoCloseable {
         public boolean getScrollableTracksViewportWidth(){return true;}
         public boolean getScrollableTracksViewportHeight(){return false;}
     }
+    /** Renders the shown rows again, e.g. after a thought was folded or unfolded; the position is kept. */
+    void rerender(){if(closed)return;synchronized(htmlCache){htmlCache.clear();}renderedVersion="";debounce.restart();}
     @Override public void close(){closed=true;trace.close();generation++;debounce.stop();loader.shutdownNow();synchronized(htmlCache){htmlCache.clear();}}
 }

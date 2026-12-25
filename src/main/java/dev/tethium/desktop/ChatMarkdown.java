@@ -26,11 +26,26 @@ final class ChatMarkdown {
         // A run of actions arrives as one paragraph with hard breaks; each becomes its own muted line without a marker.
         html = html.replaceAll("(?s)<p>—\u2063 (.*?)</p>", "<p class='action'>$1</p>").replaceAll("<br />\\s*—\u2063 ", "</p>\n<p class='action'>");
         var thought = java.util.regex.Pattern.compile("(?s)<pre><code class=\"language-thought\">(.*?)</code></pre>").matcher(html);
-        var out = new StringBuilder();
-        while (thought.find()) { String body = thought.group(1).strip(); thought.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(showThoughts && !body.isEmpty() ? "<div class='thought'>" + body.replace("\n", "<br>") + "</div>" : "")); }
+        int total = 0; while (thought.find()) total++; thought.reset();
+        var out = new StringBuilder(); int index = 0;
+        while (thought.find()) {
+            String body = thought.group(1).strip(); boolean last = ++index == total;
+            String shown = "";
+            if (showThoughts && !body.isEmpty()) {
+                // Every thought but the last of a message folds to one line; a click unfolds it (and folds it back).
+                String key = Integer.toHexString(body.hashCode()); int lines = body.split("\n").length;
+                if (last) shown = "<div class='thought'>" + body.replace("\n", "<br>") + "</div>";
+                else if (EXPANDED.contains(key)) shown = "<div class='thought'>" + body.replace("\n", "<br>") + " <a href='" + THOUGHT_LINK + key + "'>свернуть</a></div>";
+                else shown = "<div class='thought'><a href='" + THOUGHT_LINK + key + "'>мысль · " + lines + " " + (lines % 10 == 1 && lines % 100 != 11 ? "строка" : lines % 10 >= 2 && lines % 10 <= 4 && (lines % 100 < 12 || lines % 100 > 14) ? "строки" : "строк") + " — развернуть</a></div>";
+            }
+            thought.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(shown));
+        }
         thought.appendTail(out);
         return out.toString();
     }
+    static final String THOUGHT_LINK = "tethium-thought:";
+    private static final java.util.Set<String> EXPANDED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static void toggleThought(String key) { if (!EXPANDED.remove(key)) EXPANDED.add(key); }
     /** Codex-native rich output markers have no renderer in Tethium; retain their published file as a normal chat link. */
     static String visualizeLinks(String text){
         var matcher=VISUALIZE.matcher(text);var out=new StringBuffer();

@@ -27,7 +27,7 @@ public final class Narrator {
                 if (item.path("type").asText().equals("reasoning")) { closeThought(out); thoughtPending = true; break; }
                 String label = ActionLines.label(item); if (label.isEmpty()) break;
                 closeThought(out);
-                out.append(ActionLines.piece(actionsOpen, label)); actionsOpen = true;
+                out.append(ActionLines.piece(actionsOpen, label, item.path("id").asText(null))); actionsOpen = true;
             }
             case "item/completed" -> { if (event.raw().path("params").path("item").path("type").asText().equals("reasoning")) { closeThought(out); thoughtPending = false; } }
             default -> { }

@@ -34,6 +34,12 @@ public final class ActionLines {
     }
     /** Hard line breaks keep a run of actions inside one paragraph instead of a gap per action. */
     public static String piece(boolean afterAction, String label) { return (afterAction ? "  \n" : "\n\n") + MARK + label; }
+    /** With the tool call's id the line links to it, so a click shows the full command and its output. */
+    public static String piece(boolean afterAction, String label, String itemId) {
+        if (itemId == null || !itemId.matches("[A-Za-z0-9_.:-]{1,120}")) return piece(afterAction, label);
+        return (afterAction ? "  \n" : "\n\n") + MARK + "[" + label.replaceAll("([\\\\\\[\\]()*_`<>])", "\\\\$1") + "](" + ACTION_LINK + itemId + ")";
+    }
+    public static final String ACTION_LINK = "tethium-action:";
     /** The text without the reports, for anything an agent reads. */
     public static String strip(String text) {
         if (!narrated(text)) return text;

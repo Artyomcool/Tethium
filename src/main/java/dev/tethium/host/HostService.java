@@ -39,7 +39,7 @@ public final class HostService implements AutoCloseable {
     private Backlog backlog;
     private Reminders reminders;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
-    private final Semaphore slots = new Semaphore(16);
+    private final Semaphore slots = new Semaphore(32);
     private final String token = UUID.randomUUID() + "-" + UUID.randomUUID();
     private final AgentAdapter adapter;
     private final Map<AgentAdapter.Provider, AgentAdapter> adapters = new EnumMap<>(AgentAdapter.Provider.class);
@@ -183,6 +183,7 @@ public final class HostService implements AutoCloseable {
             case "/reminders" -> reminderState();
             case "/state" -> snapshot(query(uri, "session"),"window".equals(query(uri,"history")));
             case "/history/index" -> historyIndex(query(uri,"session"),"true".equals(query(uri,"gallery")));
+            case "/action" -> actionDetails(query(uri,"session"),query(uri,"item"));
             case "/history/page" -> historyPage(query(uri,"session"),Integer.parseInt(query(uri,"first")),Integer.parseInt(query(uri,"count")),"true".equals(query(uri,"gallery")));
             case "/messages" -> messagesBefore(query(uri,"session"),query(uri,"before")==null?Long.MAX_VALUE:Long.parseLong(query(uri,"before")),query(uri,"count")==null?100:Integer.parseInt(query(uri,"count")));
             case "/trash" -> trashList();
@@ -543,6 +544,22 @@ public final class HostService implements AutoCloseable {
                             .map(p -> Json.object("id", p.id, "method", p.method, "params", p.params)).toList()));
         }
         return result;
+    }
+    /** What an action line stands for: the full command (or tool call) and the start of its output. */
+    private JsonNode actionDetails(String session,String itemId)throws Exception{
+        var item=store.actionItem(session,itemId);
+        if(item==null||item.isMissingNode())throw new NoSuchElementException("Шаг не найден: возможно, он из запуска до этого обновления");
+        String type=item.path("type").asText();
+        // Claude's tool items carry the description in "command" and the actual command in "detail"; Codex puts the command in "command".
+        String command=item.hasNonNull("detail")?item.path("detail").asText():item.path("command").asText("");
+        if(command.isBlank()&&item.has("changes")){var paths=new StringBuilder();for(var c:item.path("changes"))paths.append(c.path("kind").asText()).append(' ').append(c.path("path").asText()).append('\n');command=paths.toString().strip();}
+        if(command.isBlank()&&item.has("arguments"))command=item.path("arguments").toString();
+        if(command.isBlank()&&item.has("query"))command=item.path("query").asText();
+        String output=item.path("aggregatedOutput").asText(item.path("result").isTextual()?item.path("result").asText():"");
+        if(output.length()>20000)output=output.substring(0,20000)+"\n… (обрезано)";
+        return Json.object("type",type,"title",dev.tethium.core.ActionLines.label(item),"command",command.length()>40000?command.substring(0,40000)+"\n…":command,
+                "output",output,"status",item.path("status").asText(""),"exitCode",item.path("exitCode").isNumber()?item.path("exitCode").asInt():null,
+                "durationMs",item.path("durationMs").isNumber()?item.path("durationMs").asLong():null,"cwd",item.path("cwd").asText(""));
     }
     /** Codex's own image generator may be used while the Codex plan has quota left (above 3%, no limit reached). */
     private boolean codexImageQuota(){

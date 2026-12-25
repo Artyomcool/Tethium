@@ -98,13 +98,22 @@ final class ChatTimeline extends FrameLayout {
     static String narration(String text){
         text=visualizeLinks(text);
         if(!text.contains("```thought"))return text;
-        var out=new StringBuilder();int at=0;
+        int total=0;for(int i=text.indexOf("```thought");i>=0;i=text.indexOf("```thought",i+10))total++;
+        var out=new StringBuilder();int at=0,index=0;
         while(true){int open=text.indexOf("```thought",at);if(open<0){out.append(text,at,text.length());break;}
             out.append(text,at,open);int bodyStart=text.indexOf('\n',open);if(bodyStart<0)break;int close=text.indexOf("\n```",bodyStart);String body=close<0?text.substring(bodyStart+1):text.substring(bodyStart+1,close);
-            if(showThoughts){for(String line:body.split("\n"))out.append("> ").append(line.isEmpty()?"\u200b":line).append('\n');out.append('\n');}
+            boolean last=++index==total;
+            if(showThoughts&&!body.isBlank()){
+                // Every thought but the last of a message folds to one tappable line; a tap unfolds it (and folds it back).
+                String key=Integer.toHexString(body.strip().hashCode());int lines=body.strip().split("\n").length;
+                if(last||EXPANDED.contains(key)){for(String line:body.split("\n"))out.append("> ").append(line.isEmpty()?"\u200b":line).append('\n');if(!last)out.append("> [\u0441\u0432\u0435\u0440\u043d\u0443\u0442\u044c](").append(THOUGHT_LINK).append(key).append(")\n");out.append('\n');}
+                else out.append("> [\u043c\u044b\u0441\u043b\u044c \u00b7 ").append(lines).append(" \u0441\u0442\u0440. \u2014 \u0440\u0430\u0437\u0432\u0435\u0440\u043d\u0443\u0442\u044c](").append(THOUGHT_LINK).append(key).append(")\n\n");
+            }
             if(close<0)break;at=close+4;}
         return out.toString();
     }
+    static final String THOUGHT_LINK="tethium-thought:",ACTION_LINK="tethium-action:";
+    static final java.util.Set<String> EXPANDED=java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Tethium does not implement Codex's native visualize card, so expose the already published file as a normal link. */
     static String visualizeLinks(String text){
         var matcher=Pattern.compile("\\uE200visualize\\uE202(.*?)\\uE201",Pattern.DOTALL).matcher(text);var out=new StringBuffer();
@@ -123,7 +132,7 @@ final class ChatTimeline extends FrameLayout {
     ChatTimeline(Activity a,Ui ui){super(a);this.ui=ui;
         markdown=Markwon.builder(a).usePlugin(TablePlugin.create(a)).usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(a))
             .usePlugin(new AbstractMarkwonPlugin(){@Override public void configureTheme(MarkwonTheme.Builder b){b.linkColor(Ui.ACCENT).codeBackgroundColor(Ui.RAISED).codeBlockBackgroundColor(Ui.PANEL).blockQuoteColor(Ui.ACCENT).blockMargin(ui.dp(16)).headingBreakHeight(0);}
-                @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else openFile.accept(link);}catch(Exception ignored){}});}}).build();
+                @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else if(link.startsWith(ACTION_LINK))openAction.accept(link.substring(ACTION_LINK.length()));else if(link.startsWith(THOUGHT_LINK)){String key=link.substring(THOUGHT_LINK.length());if(!EXPANDED.remove(key))EXPANDED.add(key);if(history!=null)render(history,lastStreaming,true);}else openFile.accept(link);}catch(Exception ignored){}});}}).build();
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(64));scroll.setVerticalScrollBarEnabled(false);
         var all=ui.col();content=all;all.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)keepAnchor();});messages=ui.col();all.addView(messages);live=ui.col();var head=ui.label("CODEX · ПИШЕТ",11,Ui.ACCENT);head.setTypeface(Typeface.DEFAULT_BOLD);live.addView(head);ui.gap(live,12);liveText=body();live.addView(liveText);live.setVisibility(GONE);all.addView(live);scroll.addView(all);addView(scroll,new LayoutParams(-1,-1));
         end=ui.button("В конец ↓",this::toEnd);end.setElevation(ui.dp(6));var ep=new LayoutParams(-2,ui.dp(48),Gravity.BOTTOM|Gravity.RIGHT);ep.setMargins(0,0,ui.dp(16),ui.dp(8));addView(end,ep);end.setVisibility(GONE);
@@ -190,7 +199,10 @@ final class ChatTimeline extends FrameLayout {
     void toEnd(){follow=true;scroll.post(()->scroll.scrollTo(0,scroll.getChildAt(0).getHeight()));}
     void reset(String id){liveWanted="";follow=true;anchorKey=Long.MIN_VALUE;session=id;start=-1;limit=100;lastLive="";rendered.clear();anchors.clear();userTitles.clear();messages.removeAllViews();live.setVisibility(GONE);}
     void render(JSONArray array,String streaming){render(array,streaming,true);}
-    void render(JSONArray array,String streaming,boolean changed){history=array;if(messages.getChildCount()==0)follow=true;else remember();int nextStart=Math.max(0,array.length()-limit);
+    private String lastStreaming;
+    /** A tapped action line: shows the full command and its output. */
+    Consumer<String> openAction=s->{};
+    void render(JSONArray array,String streaming,boolean changed){history=array;lastStreaming=streaming;if(messages.getChildCount()==0)follow=true;else remember();int nextStart=Math.max(0,array.length()-limit);
         // Existing cards are immutable in normal operation; rebuild only on pagination/deletion.
         boolean rebuild=start<0||array.length()<rendered.size();
         if(!rebuild&&changed)for(int i=start;i<Math.min(array.length(),start+rendered.size());i++){var m=array.optJSONObject(i);String old=rendered.get(m.optLong("sequence"));if(old!=null&&!old.equals(m.toString())){rebuild=true;break;}}

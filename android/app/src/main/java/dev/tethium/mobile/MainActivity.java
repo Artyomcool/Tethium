@@ -164,7 +164,26 @@ public final class MainActivity extends Activity {
         timeline.more=historyMore;timeline.render(history,conv.optString("live",""),historyChanged);timeline.media(array(conv,"media"));historyChanged=false;renderQueue();renderQuestions();renderQueueDialog();controls();if(object(s,"quotaWait").optBoolean("waiting")){status.setVisibility(View.VISIBLE);status.setText(object(s,"quotaWait").optBoolean("autoResume")?"Ждём квоту · продолжим автоматически":"Нет квоты · автопродолжение выключено");}if(!running&&object(s,"hold").length()>0){status.setVisibility(View.VISIBLE);status.setText("Ждёт срочной правки в сессии «"+object(s,"hold").optString("title")+"» · ваше «Сейчас» стартует сразу");}markSeen();if(pendingUrgent!=null&&!busy)retryUrgent();}
     private String projectName(String id){for(int i=0;i<array(snapshot,"projects").length();i++){var p=array(snapshot,"projects").optJSONObject(i);if(id.equals(p.optString("id")))return p.optString("title",p.optString("name","Проект"));}return "Tethium";}
     private void choose(String id){screenVersion++;if(modelDialog!=null)modelDialog.dismiss();saveDraft();storeCurrentView();selected=id;prefs.edit().putString("session",id).apply();restoreDraft();catalogSession="";queueSignature="";questionSignature="";seen="";selectedJobs.clear();boolean fresh=bindSession(id);title.setText(session().optString("title","Загрузка…"));renderAutomationBadge();controls();if(connection!=null){connection.start(listener);watchCurrent(false);}if(!fresh)render();}
-    private ChatTimeline newTimeline(){var t=new ChatTimeline(this,ui);t.quote=this::quote;t.openFile=this::previewFile;t.loadImage=this::loadImage;t.openImage=this::openImage;t.currentRequest=s->{requestButton.setText(s);requestButton.setContentDescription("Перейти к запросу: "+s);};t.atEnd=this::markSeen;t.loadEarlier=this::loadEarlier;return t;}
+    /** A tapped action line: the full command (or tool call) and the start of its output, with copy. */
+    private void showAction(String item){
+        var c=connection;String session=selected;if(c==null||session.isEmpty())return;
+        io.execute(()->{try{
+            var a=c.request("/action?session="+android.net.Uri.encode(session)+"&item="+android.net.Uri.encode(item),null);
+            main.post(()->{
+                var content=ui.col();ui.pad(content,16,8);
+                var meta=new StringBuilder();if(!a.optString("cwd").isEmpty())meta.append(a.optString("cwd")).append('\n');
+                if(a.has("exitCode")&&!a.isNull("exitCode"))meta.append("Код выхода ").append(a.optInt("exitCode")).append("  ");
+                if(a.has("durationMs")&&!a.isNull("durationMs"))meta.append(String.format(java.util.Locale.ROOT,"%.1f с",a.optLong("durationMs")/1000.0));
+                if(meta.length()>0)content.addView(ui.label(meta.toString().strip(),12,Ui.MUTED));
+                var command=new TextView(this);command.setText(a.optString("command"));command.setTextIsSelectable(true);command.setTypeface(android.graphics.Typeface.MONOSPACE);command.setTextSize(12);command.setTextColor(Ui.TEXT);content.addView(command);
+                String output=a.optString("output");
+                if(!output.isEmpty()){content.addView(ui.label("Вывод",12,Ui.MUTED));var out=new TextView(this);out.setText(output);out.setTextIsSelectable(true);out.setTypeface(android.graphics.Typeface.MONOSPACE);out.setTextSize(11);out.setTextColor(Ui.MUTED);content.addView(out);}
+                var scroll=new ScrollView(this);scroll.addView(content);var wrap=ui.col();wrap.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+                ui.sheet(a.optString("title","Команда"),wrap,"copy","Скопировать команду",d->ui.copy(a.optString("command")));
+            });
+        }catch(Exception e){main.post(()->Toast.makeText(this,"Не удалось открыть шаг: "+e.getMessage(),Toast.LENGTH_LONG).show());}});
+    }
+    private ChatTimeline newTimeline(){var t=new ChatTimeline(this,ui);t.quote=this::quote;t.openFile=this::previewFile;t.openAction=this::showAction;t.loadImage=this::loadImage;t.openImage=this::openImage;t.currentRequest=s->{requestButton.setText(s);requestButton.setContentDescription("Перейти к запросу: "+s);};t.atEnd=this::markSeen;t.loadEarlier=this::loadEarlier;return t;}
     private void storeCurrentView(){if(currentView!=null){currentView.history=history;currentView.more=historyMore;currentView.liveRun=liveRun;}}
     /** Shows the cached view of a session or a fresh one; returns true when the session must be loaded from the laptop. */
     private boolean bindSession(String id){

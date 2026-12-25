@@ -1232,6 +1232,29 @@ public final class WorkspaceFrame extends JFrame {
         String quote=text.strip().lines().map(line->"> "+line).collect(java.util.stream.Collectors.joining("\n"));
         input.replaceSelection((input.getCaretPosition()>0?"\n\n":"")+quote+"\n\n"); input.requestFocusInWindow();
     }
+    private void rerenderChat(){chatSignature=null;if(pagedHistory!=null)pagedHistory.rerender();if(!disposed)poller.execute(this::poll);}
+    /** An action line clicked: the full command (or tool call) and the start of its output, selectable and copyable. */
+    private void showAction(String item){
+        String session=selected;if(session==null)return;
+        io.submit(()->{try{
+            var a=host.get("/action?session="+java.net.URLEncoder.encode(session,java.nio.charset.StandardCharsets.UTF_8)+"&item="+java.net.URLEncoder.encode(item,java.nio.charset.StandardCharsets.UTF_8));
+            SwingUtilities.invokeLater(()->{
+                var meta=new StringBuilder();
+                if(!a.path("cwd").asText().isBlank())meta.append("Каталог: ").append(a.path("cwd").asText()).append("   ");
+                if(a.path("exitCode").isNumber())meta.append("Код выхода: ").append(a.path("exitCode").asInt()).append("   ");
+                if(a.path("durationMs").isNumber())meta.append(String.format(java.util.Locale.ROOT,"Время: %.1f с",a.path("durationMs").asLong()/1000.0));
+                var command=new JTextArea(a.path("command").asText());command.setEditable(false);command.setLineWrap(true);command.setWrapStyleWord(false);command.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
+                var output=new JTextArea(a.path("output").asText().isBlank()?"(вывода нет)":a.path("output").asText());output.setEditable(false);output.setLineWrap(true);output.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
+                var panel=new JPanel(new BorderLayout(0,8));
+                var top=new JPanel(new BorderLayout(0,4));top.add(new JLabel(meta.toString()),BorderLayout.NORTH);var cs=new JScrollPane(command);cs.setPreferredSize(new Dimension(760,160));top.add(cs);
+                panel.add(top,BorderLayout.NORTH);var os=new JScrollPane(output);os.setPreferredSize(new Dimension(760,320));
+                var outBox=new JPanel(new BorderLayout(0,4));outBox.add(new JLabel("Вывод"),BorderLayout.NORTH);outBox.add(os);panel.add(outBox);
+                Object[] options={"Скопировать команду","Закрыть"};
+                int choice=JOptionPane.showOptionDialog(this,panel,a.path("title").asText("Команда"),JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,options,options[1]);
+                if(choice==0)Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(a.path("command").asText()),null);
+            });
+        }catch(Exception e){SwingUtilities.invokeLater(()->error(e));}});
+    }
     private void copyChatImage(String source){
         String id=selected;Path directory=id!=null&&sessions.containsKey(id)?Path.of(sessions.get(id).path("directory").asText()):Path.of(".");
         boolean localDraft=id!=null&&draftImages.getOrDefault(id,List.of()).stream().anyMatch(p->Path.of(p).toUri().toString().equals(source));
@@ -1239,6 +1262,8 @@ public final class WorkspaceFrame extends JFrame {
     }
     private void openLink(String link) {
         if (link == null || link.isBlank() || link.startsWith("#")) return;
+        if (link.startsWith(dev.tethium.core.ActionLines.ACTION_LINK)) { showAction(link.substring(dev.tethium.core.ActionLines.ACTION_LINK.length())); return; }
+        if (link.startsWith(ChatMarkdown.THOUGHT_LINK)) { ChatMarkdown.toggleThought(link.substring(ChatMarkdown.THOUGHT_LINK.length())); rerenderChat(); return; }
         try {
             if (link.startsWith("https://") || link.startsWith("http://")) { OpenOutside.browse(URI.create(link), this::error); return; }
             String clean = link.replaceFirst(":\\d+(?::\\d+)?$", "");

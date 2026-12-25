@@ -54,6 +54,8 @@ public final class SessionStore implements AutoCloseable {
             s.execute("CREATE TABLE IF NOT EXISTS run_progress(run_id TEXT PRIMARY KEY REFERENCES runs(id), session_id TEXT NOT NULL, output TEXT NOT NULL DEFAULT '')");
             s.execute("CREATE TABLE IF NOT EXISTS project_collapsed(project_id TEXT PRIMARY KEY)");
             s.execute("CREATE TABLE IF NOT EXISTS run_published(run_id TEXT PRIMARY KEY,chars INTEGER NOT NULL)");
+            // Clicking an action line finds its tool call among the run's events.
+            s.execute("CREATE INDEX IF NOT EXISTS events_run ON events(run_id)");
             s.execute("CREATE TABLE IF NOT EXISTS image_usage(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,project_id TEXT,session_id TEXT,model TEXT,size TEXT,quality TEXT,count INTEGER NOT NULL,cost REAL NOT NULL,estimated INTEGER NOT NULL,path TEXT,prompt TEXT)");
             s.execute("CREATE TABLE IF NOT EXISTS cascade_pauses(session_id TEXT PRIMARY KEY,origin TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS quota_guards(provider TEXT PRIMARY KEY,threshold INTEGER NOT NULL,until INTEGER NOT NULL,tripped INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL)");
@@ -632,6 +634,20 @@ public final class SessionStore implements AutoCloseable {
     }
     private int publishedChars(String runId)throws SQLException{
         try(var q=connection.prepareStatement("SELECT chars FROM run_published WHERE run_id=?")){q.setString(1,runId);try(var r=q.executeQuery()){return r.next()?r.getInt(1):0;}}
+    }
+    /** The finished tool call behind an action line: searched in the session's recent runs, newest first. */
+    public synchronized JsonNode actionItem(String sessionId,String itemId)throws Exception{
+        if(!itemId.matches("[A-Za-z0-9_.:-]{1,120}"))throw new IllegalArgumentException("Неверный шаг");
+        var runs=new ArrayList<String>();
+        try(var q=connection.prepareStatement("SELECT id FROM runs WHERE session_id=? ORDER BY rowid DESC LIMIT 400")){q.setString(1,sessionId);try(var r=q.executeQuery()){while(r.next())runs.add(r.getString(1));}}
+        String needle="\"id\":\""+itemId+"\"";
+        for(String run:runs){
+            try(var q=connection.prepareStatement("SELECT payload FROM events WHERE run_id=? AND type IN ('item/completed','item/started') AND instr(payload,?)>0 ORDER BY sequence DESC LIMIT 1")){
+                q.setString(1,run);q.setString(2,needle);
+                try(var r=q.executeQuery()){if(r.next())return Json.parse(r.getString(1)).path("params").path("item");}
+            }
+        }
+        return null;
     }
     /** The run's final text without the part already published at a "now" message. */
     private String afterPublished(String runId,String shown)throws SQLException{
