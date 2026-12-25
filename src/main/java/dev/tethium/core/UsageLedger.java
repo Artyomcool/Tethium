@@ -9,7 +9,11 @@ import java.util.*;
 /** Append-only observed counters; differences are computed before filtering a quota period. */
 public final class UsageLedger implements AutoCloseable {
     private final Connection db;
-    public UsageLedger(Path database)throws Exception{
+    /** The owning store's monitor when the ledger shares its database: one lock order, so a store transaction that reads the ledger cannot deadlock against a ledger write waiting for SQLite's write lock. */
+    private final Object lock;
+    public UsageLedger(Path database)throws Exception{this(database,null);}
+    public UsageLedger(Path database,Object lock)throws Exception{
+        this.lock=lock==null?this:lock;
         db=DriverManager.getConnection("jdbc:sqlite:"+database.toAbsolutePath());
         try(var s=db.createStatement()){
             s.execute("PRAGMA journal_mode=WAL");
@@ -25,9 +29,9 @@ public final class UsageLedger implements AutoCloseable {
         publishSidebar();
     }
     private void exec(String sql,Object...args)throws SQLException{try(var q=db.prepareStatement(sql)){for(int i=0;i<args.length;i++)q.setObject(i+1,args[i]);q.executeUpdate();}}
-    public synchronized void sample(String session,String project,String thread,long at,JsonNode total,JsonNode last)throws SQLException{sample(session,project,thread,at,total,last,null);}
+    public void sample(String session,String project,String thread,long at,JsonNode total,JsonNode last)throws SQLException{synchronized(lock){sample(session,project,thread,at,total,last,null);}}
     /** Threads without a recorded executor count as Codex: the only executor before the mapping existed. */
-    public synchronized void sample(String session,String project,String thread,long at,JsonNode total,JsonNode last,String executor)throws SQLException{
+    public void sample(String session,String project,String thread,long at,JsonNode total,JsonNode last,String executor)throws SQLException{synchronized(lock){
         if(thread==null||thread.isBlank()||!total.path("totalTokens").isIntegralNumber())return;
         long counter=total.path("totalTokens").asLong();if(counter<0)return;
         long input=total.path("inputTokens").asLong(),cached=total.path("cachedInputTokens").asLong(),output=total.path("outputTokens").asLong(),reasoning=total.path("reasoningOutputTokens").asLong();
@@ -48,9 +52,9 @@ public final class UsageLedger implements AutoCloseable {
             exec("COMMIT");
         }catch(SQLException e){exec("ROLLBACK");throw e;}
         publishSidebar();
-    }
+    }}
     private static long difference(JsonNode a,JsonNode b,String key){return Math.max(0,a.path(key).asLong()-b.path(key).asLong());}
-    public synchronized void snapshot(JsonNode quota)throws SQLException{
+    public void snapshot(JsonNode quota)throws SQLException{synchronized(lock){
         long at=quota.path("updatedAt").asLong();if(at<=0)return;
         for(var bucket:quota.path("buckets"))for(var w:bucket.path("windows")){
             long end=w.path("resetsAt").asLong()*1000,duration=w.path("durationMinutes").asLong()*60_000;if(end<=at||duration<=0)continue;
@@ -59,8 +63,8 @@ public final class UsageLedger implements AutoCloseable {
             exec("INSERT INTO usage_windows VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET observed=MAX(observed,excluded.observed)",id,bucket.path("id").asText(),w.path("kind").asText(),bucket.path("label").asText()+" · "+(duration==604_800_000?"Неделя":duration/3_600_000+" ч"),start,end,at);
         }
         if(resetStart(db)!=sidebarStart)publishSidebar();
-    }
-    public synchronized JsonNode report(String period,String project,String session)throws SQLException{
+    }}
+    public JsonNode report(String period,String project,String session)throws SQLException{synchronized(lock){
         long resetStart=resetStart(db),resetEnd=System.currentTimeMillis()+1,now=resetEnd;
         try(var q=db.createStatement();var r=q.executeQuery("SELECT MIN(end) FROM usage_windows WHERE bucket='codex' AND observed=(SELECT MAX(observed) FROM usage_windows WHERE bucket='codex')")){if(r.next())resetEnd=Math.max(resetEnd,r.getLong(1));}
         var periods=Json.MAPPER.createArrayNode();periods.add(Json.object("id","since-reset","label","С последнего сброса","start",resetStart,"end",resetEnd));
@@ -79,12 +83,12 @@ public final class UsageLedger implements AutoCloseable {
         try(var q=db.createStatement();var r=q.executeQuery("SELECT COALESCE(MIN(since),0) FROM cpu_totals WHERE since>0")){if(r.next())cpuSince=r.getLong(1);}
         var cpu=Json.object("totalNanos",cpuTotal,"nanos",cpuOwn,"share",cpuTotal==0?0:100.0*cpuOwn/cpuTotal,"projects",cpuProjects,"sessions",cpuSessions,"observedSince",cpuSince,"sampled",true);
         return Json.object("cpu",cpu,"periods",periods,"period",sinceReset?"since-reset":"all","start",start,"end",sinceReset?resetEnd:now,"total",total,"tokens",own,"share",total==0?0:100.0*own/total,"input",input,"cached",cached,"output",output,"reasoning",reasoning,"projects",byProject,"sessions",bySession,"executors",byExecutor,"scope","Токены разговоров Tethium; доля среди учтённых токенов, не процент квоты аккаунта");
-    }
+    }}
     /** The state of every session asks for this, so it is prepared on each write from a few rows of running sums. */
     private volatile JsonNode sidebarCache;
     private long sidebarStart;
     public JsonNode sidebar(){return sidebarCache;}
-    public synchronized void publishSidebar()throws SQLException{
+    public void publishSidebar()throws SQLException{synchronized(lock){
         var r=report("since-reset","","");sidebarStart=r.path("start").asLong();
         // The bars compare work, not cache: reads from the cache are part of the input and would drown everything else.
         long total=0;var projects=new LinkedHashMap<String,Long>();var sessions=new LinkedHashMap<String,Long>();var executors=Json.object();
@@ -93,7 +97,7 @@ public final class UsageLedger implements AutoCloseable {
             var executor=child(executors,c.getString(3));add(executor,"total",n);add(executor,"tokens",n);add(child(executor,"projects"),pid,n);add(child(executor,"sessions"),sid,n);
         }}}
         sidebarCache=Json.object("period",r.path("period"),"start",r.path("start"),"total",total,"projects",projects,"sessions",sessions,"executors",executors,"cpu",r.path("cpu"));
-    }
+    }}
     private static com.fasterxml.jackson.databind.node.ObjectNode child(com.fasterxml.jackson.databind.node.ObjectNode parent,String key){
         if(parent.get(key) instanceof com.fasterxml.jackson.databind.node.ObjectNode found)return found;
         var made=Json.object();parent.set(key,made);return made;
@@ -125,25 +129,25 @@ public final class UsageLedger implements AutoCloseable {
         return start;
     }
     /** CPU is one running sum per session, started anew at each quota reset. */
-    public synchronized void cpuAdd(String session,String project,long nanos)throws SQLException{
+    public void cpuAdd(String session,String project,long nanos)throws SQLException{synchronized(lock){
         long since=resetStart(db);
         exec("INSERT INTO cpu_totals VALUES(?,?,?,?) ON CONFLICT(since,session_id,project_id) DO UPDATE SET nanos=nanos+excluded.nanos",since,session,project,nanos);
         publishSidebar();
-    }
+    }}
     private void openCpuTotals()throws SQLException{
         exec("CREATE TABLE IF NOT EXISTS cpu_totals(since INTEGER NOT NULL,session_id TEXT NOT NULL,project_id TEXT NOT NULL,nanos INTEGER NOT NULL,PRIMARY KEY(since,session_id,project_id))");
     }
-    public synchronized JsonNode waitState(String session)throws SQLException{
+    public JsonNode waitState(String session)throws SQLException{synchronized(lock){
         try(var q=db.prepareStatement("SELECT * FROM quota_wait WHERE session_id=?")){q.setString(1,session);try(var r=q.executeQuery()){return r.next()?Json.object("autoResume",r.getBoolean("auto_resume"),"waiting",r.getBoolean("waiting"),"blockedAt",r.getLong("blocked_at")):Json.object("autoResume",false,"waiting",false,"blockedAt",0);}}
-    }
-    public synchronized void autoResume(String session,boolean value)throws SQLException{exec("INSERT INTO quota_wait(session_id,auto_resume) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET auto_resume=excluded.auto_resume",session,value);}
-    public synchronized void waiting(String session,boolean value)throws SQLException{exec("INSERT INTO quota_wait(session_id,waiting,blocked_at) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET waiting=excluded.waiting,blocked_at=excluded.blocked_at",session,value,System.currentTimeMillis());}
-    public synchronized JsonNode redemption(String id)throws Exception{try(var q=db.prepareStatement("SELECT result FROM quota_redemptions WHERE id=?")){q.setString(1,id);try(var r=q.executeQuery()){return !r.next()?null:r.getString(1)==null?Json.object("pending",true):Json.parse(r.getString(1));}}}
-    public synchronized void beginRedemption(String id)throws SQLException{UUID.fromString(id);exec("INSERT OR IGNORE INTO quota_redemptions VALUES(?,NULL,?)",id,System.currentTimeMillis());}
-    public synchronized void finishRedemption(String id,JsonNode result)throws SQLException{exec("UPDATE quota_redemptions SET result=? WHERE id=?",result.toString(),id);}
-    public synchronized void resetBoundary(String id)throws SQLException{
+    }}
+    public void autoResume(String session,boolean value)throws SQLException{synchronized(lock){exec("INSERT INTO quota_wait(session_id,auto_resume) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET auto_resume=excluded.auto_resume",session,value);}}
+    public void waiting(String session,boolean value)throws SQLException{synchronized(lock){exec("INSERT INTO quota_wait(session_id,waiting,blocked_at) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET waiting=excluded.waiting,blocked_at=excluded.blocked_at",session,value,System.currentTimeMillis());}}
+    public JsonNode redemption(String id)throws Exception{synchronized(lock){try(var q=db.prepareStatement("SELECT result FROM quota_redemptions WHERE id=?")){q.setString(1,id);try(var r=q.executeQuery()){return !r.next()?null:r.getString(1)==null?Json.object("pending",true):Json.parse(r.getString(1));}}}}
+    public void beginRedemption(String id)throws SQLException{synchronized(lock){UUID.fromString(id);exec("INSERT OR IGNORE INTO quota_redemptions VALUES(?,NULL,?)",id,System.currentTimeMillis());}}
+    public void finishRedemption(String id,JsonNode result)throws SQLException{synchronized(lock){exec("UPDATE quota_redemptions SET result=? WHERE id=?",result.toString(),id);}}
+    public void resetBoundary(String id)throws SQLException{synchronized(lock){
         long at=System.currentTimeMillis();try(var q=db.prepareStatement("SELECT at FROM quota_reset_boundaries WHERE id=?")){q.setString(1,id);try(var r=q.executeQuery()){if(r.next())return;}}
         exec("INSERT INTO quota_reset_boundaries VALUES(?,?)",id,at);exec("UPDATE usage_windows SET end=? WHERE start<? AND end>?",at,at,at);publishSidebar();
-    }
-    @Override public synchronized void close()throws SQLException{db.close();}
+    }}
+    @Override public void close()throws SQLException{synchronized(lock){db.close();}}
 }

@@ -98,7 +98,7 @@ public final class HostService implements AutoCloseable {
         try{store.compactEvents();}catch(Exception e){System.err.println("Event compaction: "+e.getMessage());}
         fileManager=new dev.tethium.files.FileManager(data,()->{try{return Json.MAPPER.valueToTree(store.projects());}catch(Exception e){throw new IllegalStateException(e);}});
         store.recoverInterruptedRuns();
-        usage=new UsageLedger(data.resolve("tethium.db"));
+        usage=new UsageLedger(data.resolve("tethium.db"),store);
         reminders=new Reminders(store,this::bump);
         resources=new ResourceController(store,data,detachedEnabled);
         media=new MediaCapture(store,data,this::bump);

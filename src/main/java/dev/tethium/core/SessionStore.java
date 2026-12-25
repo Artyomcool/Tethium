@@ -31,7 +31,9 @@ public final class SessionStore implements AutoCloseable {
     /** For tables kept next to the store's (core.Reminders): used only while holding this store's lock, so they join its transactions. */
     Connection sharedConnection(){return connection;}
 
+    private final Path database;
     public SessionStore(Path database) throws Exception {
+        this.database = database.toAbsolutePath();
         Files.createDirectories(database.toAbsolutePath().getParent());
         // Transactions take the write lock at BEGIN. A deferred one reads first and, if the usage ledger's own connection wrote in
         // between, fails to upgrade with SQLITE_BUSY at once: WAL cannot wait there, so busy_timeout never helps.
@@ -636,8 +638,13 @@ public final class SessionStore implements AutoCloseable {
         try(var q=connection.prepareStatement("SELECT chars FROM run_published WHERE run_id=?")){q.setString(1,runId);try(var r=q.executeQuery()){return r.next()?r.getInt(1):0;}}
     }
     /** The finished tool call behind an action line: searched in the session's recent runs, newest first. */
-    public synchronized JsonNode actionItem(String sessionId,String itemId)throws Exception{
+    /** Reads on its own read-only connection: a click must not wait behind the store's lock while runs are busy writing. */
+    public JsonNode actionItem(String sessionId,String itemId)throws Exception{
         if(!itemId.matches("[A-Za-z0-9_.:-]{1,120}"))throw new IllegalArgumentException("Неверный шаг");
+        var config=new org.sqlite.SQLiteConfig();config.setReadOnly(true);config.setBusyTimeout(5000);
+        try(var connection=DriverManager.getConnection("jdbc:sqlite:"+database,config.toProperties())){return actionItem(connection,sessionId,itemId);}
+    }
+    private static JsonNode actionItem(Connection connection,String sessionId,String itemId)throws Exception{
         var runs=new ArrayList<String>();
         try(var q=connection.prepareStatement("SELECT id FROM runs WHERE session_id=? ORDER BY rowid DESC LIMIT 400")){q.setString(1,sessionId);try(var r=q.executeQuery()){while(r.next())runs.add(r.getString(1));}}
         String needle="\"id\":\""+itemId+"\"";

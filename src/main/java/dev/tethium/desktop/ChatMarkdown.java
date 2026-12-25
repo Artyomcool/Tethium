@@ -14,6 +14,8 @@ final class ChatMarkdown {
                     // Markdown treats C:/ as a URI scheme. In this desktop chat it is a local file link.
                     if (url.matches("(?i)^[a-z]:[/\\\\].*")) return url.replace('\\', '/');
                     if (url.regionMatches(true, 0, "file:/", 0, 6)) return url;
+                    // Action lines link to their step; the sanitizer would blank this private scheme.
+                    if (url.startsWith(dev.tethium.core.ActionLines.ACTION_LINK)) return url;
                     return super.sanitizeLinkUrl(url);
                 }
             }).build();
