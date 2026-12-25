@@ -85,6 +85,13 @@ class ActionLinesTest {
             assertFalse(prompt[0].contains("Думаю про тесты") || prompt[0].contains("Оборванная") || prompt[0].contains("thought"), prompt[0]);
         }
     }
+    @Test void aThoughtBeforeAnyWordsIsShownAsText() {
+        String thought = "```thought\nОтвет **тебе**.\n\n\n```\n\n\n\n", rest = M + "Команда: a\n\n```thought\nдальше\n```\n";
+        assertEquals("Ответ **тебе**.\n\n" + rest, ActionLines.spoken(thought + rest));
+        assertEquals("\n\n" + M + "Команда: b\n\nОтвет **тебе**.\n\n" + rest, ActionLines.spoken("\n\n" + M + "Команда: b\n\n" + thought + rest), "commands alone are no words");
+        assertEquals("Ещё пиш…\n\n", ActionLines.spoken("```thought\nЕщё пиш…"), "still arriving");
+        assertEquals("Смотрю.\n\n" + thought, ActionLines.spoken("Смотрю.\n\n" + thought)); assertEquals("```thought", ActionLines.spoken("```thought"));
+    }
     @Test void mergingAndStripping() {
         String shown = "Смотрю.\n\n" + M + "Команда: a  \n" + M + "Команда: b\n\nГотово.";
         assertEquals("Смотрю.\n\nГотово.", ActionLines.strip(shown));

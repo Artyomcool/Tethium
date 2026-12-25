@@ -7,9 +7,21 @@ import org.commonmark.renderer.html.HtmlRenderer;
 final class ChatMarkdown {
     private static final java.util.regex.Pattern VISUALIZE=java.util.regex.Pattern.compile("\\uE200visualize\\uE202(.*?)\\uE201",java.util.regex.Pattern.DOTALL);
     private final java.util.List<org.commonmark.Extension> extensions=java.util.List.of(org.commonmark.ext.gfm.tables.TablesExtension.create());
-    private final Parser parser = Parser.builder().extensions(extensions).build();
-    private final HtmlRenderer renderer = HtmlRenderer.builder().extensions(extensions).escapeHtml(true).sanitizeUrls(true)
-            .urlSanitizer(new DefaultUrlSanitizer() {
+    private final Parser parser = Parser.builder().extensions(extensions).includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS).build();
+    private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\\G[ \\t]*(\\d{1,9})[.)]");
+    /** Markdown numbers a list on from its first item whatever is written; here an item keeps the number it was given, as people refer to it. */
+    private static void number(org.commonmark.node.Node node, String tag, java.util.Map<String, String> attributes, String[] lines) {
+        if (!tag.equals("li") || !(node.getParent() instanceof org.commonmark.node.OrderedList)) return;
+        int own = number(node, lines), before = node.getPrevious() == null ? own - 1 : number(node.getPrevious(), lines);
+        if (own >= 0 && own != before + 1) attributes.put("value", Integer.toString(own));
+    }
+    private static int number(org.commonmark.node.Node item, String[] lines) {
+        var spans = item.getSourceSpans(); if (spans.isEmpty() || spans.getFirst().getLineIndex() >= lines.length) return -1;
+        String line = lines[spans.getFirst().getLineIndex()]; var number = NUMBER.matcher(line); int column = spans.getFirst().getColumnIndex();
+        return column <= line.length() && number.find(column) ? Integer.parseInt(number.group(1)) : -1;
+    }
+    private HtmlRenderer renderer(String text) { String[] lines = text.split("\r\n|\r|\n", -1); return HtmlRenderer.builder().extensions(extensions).escapeHtml(true).sanitizeUrls(true)
+            .attributeProviderFactory(context -> (node, tag, attributes) -> number(node, tag, attributes, lines)).urlSanitizer(new DefaultUrlSanitizer() {
                 @Override public String sanitizeLinkUrl(String url) {
                     // Markdown treats C:/ as a URI scheme. In this desktop chat it is a local file link.
                     if (url.matches("(?i)^[a-z]:[/\\\\].*")) return url.replace('\\', '/');
@@ -18,13 +30,13 @@ final class ChatMarkdown {
                     if (url.startsWith(dev.tethium.core.ActionLines.ACTION_LINK)) return url;
                     return super.sanitizeLinkUrl(url);
                 }
-            }).build();
+            }).build(); }
 
     /** Thoughts of the live answer are shown muted when on, dropped when off; action lines are always muted. */
     static volatile boolean showThoughts = true;
     String render(String text) {
         text=visualizeLinks(text);
-        String html = renderer.render(parser.parse(text)).replaceAll("<img[^>]*>", "<em>[изображение — откройте в результатах]</em>");
+        String html = renderer(text).render(parser.parse(text)).replaceAll("<img[^>]*>", "<em>[изображение — откройте в результатах]</em>");
         // A run of actions arrives as one paragraph with hard breaks; each becomes its own muted line without a marker.
         html = html.replaceAll("(?s)<p>—\u2063 (.*?)</p>", "<p class='action'>$1</p>").replaceAll("<br />\\s*—\u2063 ", "</p>\n<p class='action'>");
         var thought = java.util.regex.Pattern.compile("(?s)<pre><code class=\"language-thought\">(.*?)</code></pre>").matcher(html);

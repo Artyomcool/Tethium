@@ -88,6 +88,23 @@ public final class ActionLines {
         if (squeeze(result).startsWith(said)) { int at = 0; for (int left = said.length(); left > 0; at++) if (!Character.isWhitespace(result.charAt(at))) left--; result = result.substring(at).strip(); }
         return shown + "\n\n" + result;
     }
+    /**
+     * The message as it is shown: a thought before any other words becomes ordinary text. Claude often sends what it says before
+     * its first tool call as thinking, so the direct answer to the person would otherwise be muted and folded away.
+     */
+    public static String spoken(String text) {
+        if (!text.contains(THOUGHT_OPEN)) return text;
+        for (int at = 0; at < text.length(); ) {
+            int end = text.indexOf('\n', at); if (end < 0) return text; String line = text.substring(at, end).strip();
+            if (line.equals(THOUGHT_OPEN)) {
+                int close = text.indexOf("\n```", end), rest = close < 0 ? -1 : text.indexOf('\n', close + 1);
+                return text.substring(0, at) + text.substring(end, close < 0 ? text.length() : close).strip() + "\n\n" + (rest < 0 ? "" : text.substring(rest).stripLeading());
+            }
+            if (!line.isEmpty() && !line.startsWith(MARK)) return text;
+            at = end + 1;
+        }
+        return text;
+    }
     private static boolean narrated(String text) { return text.contains(MARK) || text.contains(THOUGHT_OPEN); }
     private static String squeeze(String text) { return text.replaceAll("\\s+", ""); }
 }

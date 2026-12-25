@@ -963,7 +963,7 @@ public final class WorkspaceFrame extends JFrame {
         if(acknowledged.getOrDefault(id,0L)>=version)return; acknowledged.put(id,version);
         io.submit(()->{try{host.post("/sessions/"+id+"/seen",Json.object("version",version));}catch(Exception failure){SwingUtilities.invokeLater(()->acknowledged.remove(id,version));}});
     }
-    private String markdown(String text) { return markdown.render(text); }
+    private String markdown(String text) { return markdown.render(dev.tethium.core.ActionLines.spoken(text)); }
     private String page(String body) { return ChatTheme.page(body); }
     private void renderRequests() {
         String signature = conversation.path("requests").toString(); if (signature.equals(requestSignature)) return; requestSignature = signature;

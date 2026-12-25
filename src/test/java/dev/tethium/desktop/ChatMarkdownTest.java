@@ -31,6 +31,10 @@ class ChatMarkdownTest {
         ChatMarkdown.showThoughts=false;String hidden=markdown.render(live);
         assertFalse(hidden.contains("Сначала тесты"),hidden);assertTrue(hidden.contains("class='action'"),hidden);ChatMarkdown.showThoughts=true;
     }
+    @Test void listItemsKeepTheNumbersTheyWereGiven() {
+        String html = new ChatMarkdown().render("Ответы:\n\n2. два\n3. три\n1. раз\n2. снова\n   1. внутри\n   5. ещё").replaceAll("\\s*\n\\s*", "");
+        assertTrue(html.contains("<ol start=\"2\"><li>два</li><li>три</li><li value=\"1\">раз</li><li>снова<ol><li>внутри</li><li value=\"5\">ещё</li></ol></li></ol>"), html);
+    }
     @Test void messagesOfOtherSessionsAreFolded() {
         var markdown = new ChatMarkdown(); String text = "От «Линия <1>»:\n**Готово.** " + "слово ".repeat(80);
         String folded = markdown.peer("77", text, true, true);

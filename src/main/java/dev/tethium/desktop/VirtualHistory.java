@@ -149,7 +149,7 @@ int h=measured.getOrDefault(key(row),estimate);prefix[i+1]=(int)Math.min(1_500_0
                 String html; synchronized(htmlCache){html=htmlCache.get(cacheKey);}
                 // reset/close also take this lock on the UI thread; never hold it during a thumbnail download.
                 if(html==null){
-                    html=row.path("kind").asText().equals("gallery")?galleryHtml(id,row):row.path("kind").asText().equals("image")?imageHtml(id,row):peer?markdown.peer(row.path("sequence").asText(),row.path("text").asText(),row.path("offset").asInt()==0,last):role.equals("system")&&row.path("text").asText().startsWith(dev.tethium.core.Autonomy.PREFIX)?"<p class='muted'>"+dev.tethium.core.Autonomy.SHOWN+"</p>":markdown.render(row.path("text").asText());
+                    html=row.path("kind").asText().equals("gallery")?galleryHtml(id,row):row.path("kind").asText().equals("image")?imageHtml(id,row):peer?markdown.peer(row.path("sequence").asText(),row.path("text").asText(),row.path("offset").asInt()==0,last):role.equals("system")&&row.path("text").asText().startsWith(dev.tethium.core.Autonomy.PREFIX)?"<p class='muted'>"+dev.tethium.core.Autonomy.SHOWN+"</p>":markdown.render(role.equals("assistant")&&row.path("offset").asInt()==0?dev.tethium.core.ActionLines.spoken(row.path("text").asText()):row.path("text").asText());
                     synchronized(htmlCache){htmlCache.put(cacheKey,html);while(htmlCache.size()>64)htmlCache.remove(htmlCache.keySet().iterator().next());}
                 }
                 String who=role.equals("user")?"ВЫ":role.equals("assistant")?ChatTheme.executorLabel(row.path("provider").asText()):role.equals("session")?"ДРУГАЯ СЕССИЯ":"TETHIUM";

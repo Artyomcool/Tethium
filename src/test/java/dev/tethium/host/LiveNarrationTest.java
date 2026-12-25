@@ -19,7 +19,7 @@ class LiveNarrationTest {
                 var thought = Json.object("id", "t1", "type", "reasoning");
                 events.accept(new Event("item/started", "", Json.object("method", "item/started", "params", Json.object("item", thought))));
                 events.accept(new Event("thinking", "Сначала посмотрю тесты. ", Json.object()));
-                events.accept(new Event("thinking", "x".repeat(2000), Json.object()));
+                events.accept(new Event("thinking", "x".repeat(5000), Json.object()));
                 events.accept(new Event("item/completed", "", Json.object("method", "item/completed", "params", Json.object("item", thought))));
                 var tool = Json.object("id", "c1", "type", "commandExecution", "command", "Запускает тесты шлюза", "detail", "gradlew test");
                 events.accept(new Event("item/started", "", Json.object("method", "item/started", "params", Json.object("item", tool))));
@@ -42,7 +42,7 @@ class LiveNarrationTest {
             for (int i = 0; i < 300 && !live.contains("Тесты прошли."); i++) { Thread.sleep(50); live = client.get("/state?session=" + s).path("conversation").path("live").asText(); }
             assertTrue(live.startsWith("\n\n```thought\nСначала посмотрю тесты. "), live);
             assertTrue(live.contains("x".repeat(100) + "…\n```\n\n"), "thought is capped: " + live.length());
-            assertFalse(live.contains("x".repeat(1600)), "thought is capped");
+            assertFalse(live.contains("x".repeat(4100)), "thought is capped");
             assertTrue(live.contains("\n\n" + dev.tethium.core.ActionLines.MARK + "[Команда: Запускает тесты шлюза](tethium-action:c1)  \n" + dev.tethium.core.ActionLines.MARK + "[Файлы: C:/x/A.java](tethium-action:c2)\n\nТесты прошли."), "actions share one paragraph: " + live);
             assertEquals(1, live.split("```thought").length - 1, "an empty thought leaves no block: " + live);
             assertTrue(live.endsWith("Тесты прошли."), live);

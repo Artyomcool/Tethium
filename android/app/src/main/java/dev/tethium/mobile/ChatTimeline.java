@@ -95,7 +95,24 @@ final class ChatTimeline extends FrameLayout {
         return text.replaceAll("(?ms)^```thought\\R.*?(^```[ \\t]*(\\R|\\z)|\\z)","").replaceAll("(?m)^"+ACTION+".*(\\R|\\z)","").replaceAll("\n{3,}","\n\n").strip();
     }
     /** Thought blocks become quotes (or vanish when hidden). */
-    static String narration(String text){return unfoldActions(thoughts(text));}
+    static String narration(String text){return unfoldActions(thoughts(spoken(text)));}
+    /**
+     * A thought before any other words becomes ordinary text: Claude often sends what it says before its first tool call as
+     * thinking, so the direct answer to the person would otherwise be muted and folded away. Same as ActionLines.spoken.
+     */
+    static String spoken(String text){
+        if(!text.contains("```thought"))return text;
+        for(int at=0;at<text.length();){
+            int end=text.indexOf('\n',at);if(end<0)return text;String line=text.substring(at,end).strip();
+            if(line.equals("```thought")){
+                int close=text.indexOf("\n```",end),rest=close<0?-1:text.indexOf('\n',close+1);
+                return text.substring(0,at)+text.substring(end,close<0?text.length():close).strip()+"\n\n"+(rest<0?"":text.substring(rest).stripLeading());
+            }
+            if(!line.isEmpty()&&!line.startsWith(ACTION))return text;
+            at=end+1;
+        }
+        return text;
+    }
     static final String ACTION_WINDOW="tethium-action-window:",ACTION_COPY="tethium-action-copy:";
     /** Steps unfolded under their action line, by tool call id; an empty object while the laptop is being asked. */
     static final Map<String,JSONObject> ACTIONS=new java.util.concurrent.ConcurrentHashMap<>();
@@ -305,7 +322,7 @@ final class ChatTimeline extends FrameLayout {
         for(int i=start;i<array.length();i++){var m=array.optJSONObject(i);long key=m.optLong("sequence");if(rendered.containsKey(key))continue;rendered.put(key,m.toString());String role=m.optString("role"),stored=m.optString("text");
             // The instruction to the model behind an automatic continuation says nothing to the person.
             String text=role.equals("system")&&stored.startsWith("[Tethium autonomous continuation")?"Автопродолжение: включена автономная работа, поэтому сессия сама берётся за следующий шаг.":stored;boolean user=role.equals("user"),assistant=role.equals("assistant"),peer=role.equals("session");
-            var card=ui.col();if(user){card.setBackground(ui.shape(Ui.PANEL,18));ui.pad(card,14,6);}var header=ui.row();var name=ui.label(user?"ВЫ":assistant?m.optString("provider","Codex").toUpperCase(Locale.ROOT):peer?"ДРУГАЯ СЕССИЯ":"СОБЫТИЕ",11,user?Ui.ACCENT:Ui.MUTED);name.setTypeface(Typeface.DEFAULT_BOLD);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.icon("copy","Копировать сообщение",()->ui.copy(withoutActions(text))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));card.addView(header);
+            var card=ui.col();if(user){card.setBackground(ui.shape(Ui.PANEL,18));ui.pad(card,14,6);}var header=ui.row();var name=ui.label(user?"ВЫ":assistant?m.optString("provider","Codex").toUpperCase(Locale.ROOT):peer?"ДРУГАЯ СЕССИЯ":"СОБЫТИЕ",11,user?Ui.ACCENT:Ui.MUTED);name.setTypeface(Typeface.DEFAULT_BOLD);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.icon("copy","Копировать сообщение",()->ui.copy(withoutActions(assistant?spoken(text):text))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));card.addView(header);
             var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else if(peer){var message=new Peer(Long.toString(key),text);t.setTag(message);render(t,peer(message.key,text));}else{t.setTag(text);render(t,narration(text));}if(!assistant&&!user&&!peer){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();full.setTag(text);render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
         }
         if(!streaming.equals(lastLive)){lastLive=streaming;renderLive(streaming);}live.setVisibility(streaming.isEmpty()?GONE:VISIBLE);

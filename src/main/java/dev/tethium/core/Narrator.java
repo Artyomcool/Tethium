@@ -7,7 +7,7 @@ import dev.tethium.agent.AgentAdapter;
  * capped muted blocks (opened only when thought text actually arrives). The live answer and the stored message are the same text.
  */
 public final class Narrator {
-    private static final int THOUGHT_CAP = 1500;
+    private static final int THOUGHT_CAP = 4000; // it may be an answer to the person
     private int thoughtChars = -1;
     private boolean thoughtPending, actionsOpen;
 
