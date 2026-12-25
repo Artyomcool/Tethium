@@ -42,12 +42,12 @@ final class VirtualHistory implements AutoCloseable {
         int y=bottomEdge()-1-text.getY();
         if(first<0||y<0||y>=text.getHeight()||!(text.getDocument() instanceof HTMLDocument doc))return null;
         int position=text.viewToModel2D(new Point(24,y));
-        for(int i=first;i<end;i++){var element=doc.getElement("chunk-"+i);if(element!=null&&position>=element.getStartOffset()&&position<element.getEndOffset())try{return new TextAnchor(key(entries.get(i)),position-element.getStartOffset(),y-(int)text.modelToView2D(position).getY());}catch(Exception ignored){}}
+        for(int i=first;i<Math.min(end,entries.size());i++){var element=doc.getElement("chunk-"+i);if(element!=null&&position>=element.getStartOffset()&&position<element.getEndOffset())try{return new TextAnchor(key(entries.get(i)),position-element.getStartOffset(),y-(int)text.modelToView2D(position).getY());}catch(Exception ignored){}}
         return null;
     }
     private int anchoredY(TextAnchor anchor,int fallback){
         if(anchor==null||!(text.getDocument() instanceof HTMLDocument doc))return fallback;
-        for(int i=first;i<end;i++)if(key(entries.get(i)).equals(anchor.chunk)){var element=doc.getElement("chunk-"+i);if(element!=null)try{return fromBottom(text.getY()+(int)text.modelToView2D(Math.min(element.getEndOffset()-1,element.getStartOffset()+anchor.character)).getY()+anchor.pixelOffset+1);}catch(Exception ignored){}}
+        for(int i=first;i<Math.min(end,entries.size());i++)if(key(entries.get(i)).equals(anchor.chunk)){var element=doc.getElement("chunk-"+i);if(element!=null)try{return fromBottom(text.getY()+(int)text.modelToView2D(Math.min(element.getEndOffset()-1,element.getStartOffset()+anchor.character)).getY()+anchor.pixelOffset+1);}catch(Exception ignored){}}
         return fallback;
     }
     private long generation,request;
@@ -100,13 +100,17 @@ final class VirtualHistory implements AutoCloseable {
     }
     private void loadIndex(){
         if(closed||indexLoading)return;
-        trace.operation("history.index.request","version",version,"requestedVersion",requestedVersion,"entries",entries.size());indexLoading=true;long expected=generation;String id=session;
-        loader.submit(()->{try{var result=host.get("/history/index?gallery=true&session="+id);if(!result.path("entries").isArray())throw new IllegalStateException("Ядро не вернуло список сообщений");SwingUtilities.invokeLater(()->{
-            if(closed||expected!=generation)return;trace.operation("history.index.apply","version",result.path("version").asText(),"entries",result.path("entries").size());indexKnown=true;indexLoading=false;error="";
+        trace.operation("history.index.request","version",version,"requestedVersion",requestedVersion,"entries",entries.size());indexLoading=true;long expected=generation;String id=session,open=ChatMarkdown.openPeers();
+        loader.submit(()->{try{var result=host.get("/history/index?gallery=true&session="+id+"&open="+open);if(!result.path("entries").isArray())throw new IllegalStateException("Ядро не вернуло список сообщений");SwingUtilities.invokeLater(()->{
+            if(closed||expected!=generation)return;if(!open.equals(ChatMarkdown.openPeers())){indexLoading=false;loadIndex();return;} // folded or unfolded meanwhile
+            trace.operation("history.index.apply","version",result.path("version").asText(),"entries",result.path("entries").size());indexKnown=true;indexLoading=false;error="";
             var saved=navigation.beforeChange(forceTail);boolean shown=first>=0&&!entries.isEmpty();int oldIndex=at(Math.max(0,bottomEdge()-1)),offset=bottomEdge()-prefix[Math.max(0,oldIndex)];String anchor=oldIndex>=0&&oldIndex<entries.size()?key(entries.get(oldIndex)):"";
             var list=new ArrayList<JsonNode>();result.path("entries").forEach(list::add);if(entries.isEmpty()||list.isEmpty())text.setVisible(false);entries=List.copyOf(list);var valid=new HashSet<String>();for(var row:entries)valid.add(key(row));measured.keySet().retainAll(valid);version=result.path("version").asText();
             var tasks=new ArrayList<ChatNavigation.Task>();for(var row:entries)if(row.path("offset").asInt()==0&&row.path("role").asText().equals("user"))tasks.add(new ChatNavigation.Task(row.path("sequence").asLong(),tasks.size()+1,row.path("title").asText().replaceAll("\\s+"," ")));
             navigation.setTasks(tasks);reindex();int y=saved.absolute();boolean found=false;for(int i=0;i<entries.size();i++)if(key(entries.get(i)).equals(anchor)){y=fromBottom(prefix[i]+offset);found=true;break;}
+            // Folded from its far end: the message's beginning is not on the shown page, so go to it.
+            // Otherwise nothing above the clicked line changed: stay, although rows below it came or went.
+            if(heldLink!=null&&heldLink.startsWith(ChatMarkdown.PEER_LINK)&&!saved.tail())if(linkY(heldLink)>=0)y=saved.absolute();else{int start=positionOf(Long.parseLong(heldLink.substring(ChatMarkdown.PEER_LINK.length())));if(start>=0){y=start;heldLink=null;}}
             // New rows have estimated heights only; jumping to their estimated end shows blank space and then jumps back.
             restore(saved,y,shown&&found);if(pendingPosition!=null){navigation.restorePosition(pendingPosition);forceTail=pendingPosition.path("tail").asBoolean();pendingPosition=null;}debounce.restart();
         });}catch(Exception failure){SwingUtilities.invokeLater(()->{if(expected==generation){indexLoading=false;error="История не загружена: "+failure.getMessage();trace.event("history.index.failed","failure",failure.getClass().getSimpleName());surface.repaint();}});}});
@@ -117,7 +121,9 @@ final class VirtualHistory implements AutoCloseable {
         int previousTotal=prefix[prefix.length-1];
         width=Math.max(200,scroll.getViewport().getExtentSize().width);prefix=new int[entries.size()+1];
         int columns=Math.max(20,(width-60)/7);
-        for(int i=0;i<entries.size();i++){var row=entries.get(i);int estimate=48+20*Math.max(row.path("lines").asInt(1),1+row.path("length").asInt()/columns);if(row.path("kind").asText().equals("gallery"))estimate=galleryHeight(row,width-64);int h=measured.getOrDefault(key(row),estimate);prefix[i+1]=(int)Math.min(1_500_000_000L,(long)prefix[i]+h);}
+        for(int i=0;i<entries.size();i++){var row=entries.get(i);int estimate=48+20*Math.max(row.path("lines").asInt(1),1+row.path("length").asInt()/columns);if(row.path("kind").asText().equals("gallery"))estimate=galleryHeight(row,width-64);
+            if(row.path("role").asText().equals("session")&&!ChatMarkdown.peerOpen(row.path("sequence").asText()))estimate=Math.min(estimate,110);
+int h=measured.getOrDefault(key(row),estimate);prefix[i+1]=(int)Math.min(1_500_000_000L,(long)prefix[i]+h);}
         if(first>=0&&first<entries.size())text.setLocation(0,prefix[first]);
         surface.revalidate();surface.setSize(width,contentHeight());
         trace.event("history.reindex","previousTotal",previousTotal,"total",prefix[prefix.length-1],"entries",entries.size(),"measured",measured.size(),"first",first,"end",end,"width",width);
@@ -135,14 +141,15 @@ final class VirtualHistory implements AutoCloseable {
         if(text.isFocusOwner()&&text.getSelectedText()!=null)return;
         boolean tail=forceTail||navigation.savePosition().path("tail").asBoolean();int visible=at(scroll.getVerticalScrollBar().getValue());int wanted=tail?Math.max(0,entries.size()-WINDOW):Math.max(0,visible-3);wanted=Math.min(wanted,Math.max(0,entries.size()-WINDOW));
         if(first>=0&&visible>=first&&at(scroll.getVerticalScrollBar().getValue()+scroll.getViewport().getHeight())<end&&version.equals(renderedVersion)&&width==scroll.getViewport().getWidth()&&!forceTail)return;
-        if(pageLoading)return;trace.operation("history.page.request","first",first,"end",end,"wanted",wanted,"visible",visible,"tail",tail,"forceTail",forceTail,"version",version,"renderedVersion",renderedVersion,"width",width);pageLoading=true;long expected=generation,serial=++request;String id=session;int start=wanted;
-        loader.submit(()->{try{var page=host.get("/history/page?gallery=true&session="+id+"&first="+start+"&count="+WINDOW);var body=new StringBuilder();
+        if(pageLoading)return;trace.operation("history.page.request","first",first,"end",end,"wanted",wanted,"visible",visible,"tail",tail,"forceTail",forceTail,"version",version,"renderedVersion",renderedVersion,"width",width);pageLoading=true;long expected=generation,serial=++request;String id=session,open=ChatMarkdown.openPeers();int start=wanted;var known=entries;
+        loader.submit(()->{try{var page=host.get("/history/page?gallery=true&session="+id+"&first="+start+"&count="+WINDOW+"&open="+open);var body=new StringBuilder();
             for(var row:page.path("entries")){
                 String role=row.path("role").asText(),cacheKey=id+":"+key(row)+":"+(row.path("live").asBoolean()?page.path("version").asText():row.path("length").asText())+":"+row.path("revision").asLong()+":"+row.path("mediaVersion").asLong()+":"+ChatMarkdown.epoch;
+                boolean peer=role.equals("session");int next=row.path("index").asInt()+1;boolean last=next>=known.size()||known.get(next).path("sequence").asLong()!=row.path("sequence").asLong();if(peer)cacheKey+=":"+last;
                 String html; synchronized(htmlCache){html=htmlCache.get(cacheKey);}
                 // reset/close also take this lock on the UI thread; never hold it during a thumbnail download.
                 if(html==null){
-                    html=row.path("kind").asText().equals("gallery")?galleryHtml(id,row):row.path("kind").asText().equals("image")?imageHtml(id,row):markdown.render(row.path("text").asText());
+                    html=row.path("kind").asText().equals("gallery")?galleryHtml(id,row):row.path("kind").asText().equals("image")?imageHtml(id,row):peer?markdown.peer(row.path("sequence").asText(),row.path("text").asText(),row.path("offset").asInt()==0,last):markdown.render(row.path("text").asText());
                     synchronized(htmlCache){htmlCache.put(cacheKey,html);while(htmlCache.size()>64)htmlCache.remove(htmlCache.keySet().iterator().next());}
                 }
                 String who=role.equals("user")?"ВЫ":role.equals("assistant")?ChatTheme.executorLabel(row.path("provider").asText()):role.equals("session")?"ДРУГАЯ СЕССИЯ":"TETHIUM";
@@ -202,13 +209,17 @@ final class VirtualHistory implements AutoCloseable {
     /** Renders the shown rows again, e.g. after a thought was folded or unfolded; the position is kept. */
     void rerender(){rerender(null);}
     /** The clicked link stays where it is on the screen unless the chat is at its end. A page rendered before the click is dropped. */
-    void rerender(String clicked){if(closed)return;heldLink=clicked;synchronized(htmlCache){htmlCache.clear();}request++;pageLoading=false;renderedVersion="";debounce.restart();}
+    void rerender(String clicked){if(closed)return;heldLink=clicked;synchronized(htmlCache){htmlCache.clear();}request++;pageLoading=false;renderedVersion="";
+        // A folded message of another session lists one row, an open one all its pieces: the rows themselves change.
+        if(clicked!=null&&clicked.startsWith(ChatMarkdown.PEER_LINK)&&enabled){String sequence=clicked.substring(ChatMarkdown.PEER_LINK.length())+":";measured.keySet().removeIf(k->k.startsWith(sequence));version="";loadIndex();}
+        else debounce.restart();}
     private String heldLink;
     /** Vertical place of a link in the shown document, or -1. A thought counts from its first line: its link moves to the end when unfolded. */
     private int linkY(String link){
         if(link==null||first<0||!(text.getDocument() instanceof HTMLDocument doc))return -1;
-        if(link.startsWith(ChatMarkdown.THOUGHT_LINK)){
-            var thought=doc.getElement(ChatMarkdown.THOUGHT_ID+link.substring(ChatMarkdown.THOUGHT_LINK.length()));
+        boolean peer=link.startsWith(ChatMarkdown.PEER_LINK);
+        if(peer||link.startsWith(ChatMarkdown.THOUGHT_LINK)){
+            var thought=doc.getElement(peer?ChatMarkdown.PEER_ID+link.substring(ChatMarkdown.PEER_LINK.length()):ChatMarkdown.THOUGHT_ID+link.substring(ChatMarkdown.THOUGHT_LINK.length()));
             try{return thought==null?-1:(int)text.modelToView2D(thought.getStartOffset()).getY();}catch(Exception ignored){return -1;}
         }
         for(var it=doc.getIterator(javax.swing.text.html.HTML.Tag.A);it.isValid();it.next())if(link.equals(it.getAttributes().getAttribute(javax.swing.text.html.HTML.Attribute.HREF)))

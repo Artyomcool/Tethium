@@ -175,7 +175,7 @@ public final class MainActivity extends Activity {
                 if(a.has("exitCode")&&!a.isNull("exitCode"))meta.append("Код выхода ").append(a.optInt("exitCode")).append("  ");
                 if(a.has("durationMs")&&!a.isNull("durationMs"))meta.append(String.format(java.util.Locale.ROOT,"%.1f с",a.optLong("durationMs")/1000.0));
                 if(meta.length()>0)content.addView(ui.label(meta.toString().strip(),12,Ui.MUTED));
-                var command=new TextView(this);command.setText(a.optString("command"));command.setTextIsSelectable(true);command.setTypeface(android.graphics.Typeface.MONOSPACE);command.setTextSize(12);command.setTextColor(Ui.TEXT);content.addView(command);
+                var command=new TextView(this);command.setText(ChatTimeline.colored(a.optString("command"),a.optJSONArray("colors")));command.setTextIsSelectable(true);command.setTypeface(android.graphics.Typeface.MONOSPACE);command.setTextSize(12);command.setTextColor(Ui.TEXT);content.addView(command);
                 String output=a.optString("output");
                 if(!output.isEmpty()){content.addView(ui.label("Вывод",12,Ui.MUTED));var out=new TextView(this);out.setText(output);out.setTextIsSelectable(true);out.setTypeface(android.graphics.Typeface.MONOSPACE);out.setTextSize(11);out.setTextColor(Ui.MUTED);content.addView(out);}
                 var scroll=new ScrollView(this);scroll.addView(content);var wrap=ui.col();wrap.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));

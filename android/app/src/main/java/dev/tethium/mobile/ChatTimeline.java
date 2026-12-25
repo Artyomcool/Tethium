@@ -113,17 +113,51 @@ final class ChatTimeline extends FrameLayout {
         if(details.has("error"))return "> "+details.optString("error").replace('\n',' ')+"\n";
         if(details.length()==0)return "> Загружаю…\n";
         String command=details.optString("command").strip(),output=details.optString("output").stripTrailing();
-        var block=new StringBuilder(fenced(command.isEmpty()?"(подробностей нет)":head(command,40,4000)));
-        if(!output.isBlank())block.append(fenced(head(output,25,2500)));
+        boolean diff=details.optJSONArray("colors")!=null&&!command.isEmpty();
+        // The fence names the step, so the colours the laptop sent are found when the block is drawn.
+        var block=new StringBuilder(diff?fenced(head(command,100,8000),DIFF+id):fenced(command.isEmpty()?"(подробностей нет)":head(command,40,4000),""));
+        if(!output.isBlank())block.append(fenced(head(output,25,2500),""));
         var info=new StringBuilder();
         if(details.has("exitCode")&&!details.isNull("exitCode"))info.append("код выхода ").append(details.optInt("exitCode")).append(" · ");
         if(details.has("durationMs")&&!details.isNull("durationMs"))info.append(String.format(Locale.ROOT,"%.1f с · ",details.optLong("durationMs")/1000.0));
         return block.append("> ").append(info).append("[Скопировать](").append(ACTION_COPY).append(id).append(") · [В отдельном окне](").append(ACTION_WINDOW).append(id).append(")\n").toString();
     }
     /** The fence is longer than any run of backticks inside, so the command cannot close it. */
-    private static String fenced(String body){
+    private static final String DIFF="tethium-diff-";
+    private static CharSequence highlighted(String info,String code){
+        var details=info!=null&&info.startsWith(DIFF)?ACTIONS.get(info.substring(DIFF.length())):null;
+        return details==null?code:colored(code,details.optJSONArray("colors"));
+    }
+    /** Colours of the laptop: {start, length, kind} triples over the diff's text, of which this may be only the beginning. */
+    static CharSequence colored(String code,JSONArray colors){
+        var shown=new android.text.SpannableStringBuilder(code);if(colors==null)return shown;
+        for(int i=0;i+2<colors.length();i+=3){
+            int from=colors.optInt(i),to=Math.min(code.length(),from+colors.optInt(i+1)),kind=colors.optInt(i+2);if(from<0||from>=to)continue;
+            if(kind==1||kind==2){
+                shown.setSpan(new android.text.style.BackgroundColorSpan(kind==1?0xff1f3a2a:0xff45262b),from,to,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);to=from+1;
+            }
+            int color=switch(kind){case 1->0xff7ee2a0;case 2->0xffff9a9a;case 3->Ui.MUTED;case 4->0xff8a93a5;case 5->0xffe3c78a;case 6->0xfff0a878;case 7->0xffc79bf5;case 8->0xff7cc7ee;default->Ui.TEXT;};
+            shown.setSpan(new android.text.style.ForegroundColorSpan(color),from,to,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return shown;
+    }
+    /** A message of another session, kept with its view so a tap can fold or unfold it. */
+    private record Peer(String key,String text){}
+    static final String PEER_LINK="tethium-peer:";
+    private static final Pattern PEER_HEAD=Pattern.compile("\\A((?:От «|Результат сессии «)[^\\n]*:)[ ]*\\n");
+    /** Folded to its first line and beginning unless it is short or was unfolded. */
+    static String peer(String key,String text){
+        var head=PEER_HEAD.matcher(text);String title=head.find()?head.group(1):"",body=title.isEmpty()?text:text.substring(head.end());
+        String beginning=beginning(body.replaceAll("\\*\\*|`","").replaceAll("(?m)^#+ ",""));
+        if(beginning==null)return narration(text);
+        String link="](" +PEER_LINK+key+")";
+        if(!EXPANDED.contains(PEER_LINK+key))return (title.isEmpty()?"":escaped(title)+"\n\n")+escaped(beginning)+"… [развернуть"+link;
+        return "[свернуть"+link+"\n\n"+narration(text)+(text.length()>2000?"\n\n[свернуть"+link:"");
+    }
+    private static String escaped(String line){return line.replaceAll("([\\\\`*_\\[\\]<>#~|])","\\\\$1");}
+    private static String fenced(String body,String info){
         int longest=3,run=0;for(int i=0;i<body.length();i++){run=body.charAt(i)=='`'?run+1:0;longest=Math.max(longest,run);}
-        String fence="`".repeat(longest+1);return fence+"\n"+body+"\n"+fence+"\n\n";
+        String fence="`".repeat(longest+1);return fence+info+"\n"+body+"\n"+fence+"\n\n";
     }
     private static String head(String text,int lines,int characters){
         int end=0;for(int i=0;i<lines&&end>=0;i++){int next=text.indexOf('\n',end);end=next<0?-1:next+1;}
@@ -147,6 +181,7 @@ final class ChatTimeline extends FrameLayout {
         if(!inLive)for(var entry:anchors.entrySet())if(view.getParent()==entry.getValue()){card=entry.getValue();key=entry.getKey();}
         if(card!=null&&!follow){anchorKey=key;anchorOffset=edge()-topOf(card);}
         if(inLive){if(lastStreaming!=null)renderLive(lastStreaming);}
+        else if(view.getTag() instanceof Peer peer)render((TextView)view,peer(peer.key,peer.text));
         else if(view.getTag() instanceof String source)render((TextView)view,narration(source));
     }
     private static String thoughts(String text){
@@ -191,7 +226,7 @@ final class ChatTimeline extends FrameLayout {
     ChatTimeline(Activity a,Ui ui){super(a);this.ui=ui;
         markdown=Markwon.builder(a).usePlugin(TablePlugin.create(a)).usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(a))
             .usePlugin(new AbstractMarkwonPlugin(){@Override public void configureTheme(MarkwonTheme.Builder b){b.linkColor(Ui.ACCENT).codeBackgroundColor(Ui.RAISED).codeBlockBackgroundColor(Ui.PANEL).blockQuoteColor(Ui.ACCENT).blockMargin(ui.dp(16)).headingBreakHeight(0);}
-                @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else if(link.startsWith(ACTION_LINK))toggleAction(view,link.substring(ACTION_LINK.length()));else if(link.startsWith(ACTION_WINDOW))openAction.accept(link.substring(ACTION_WINDOW.length()));else if(link.startsWith(ACTION_COPY)){var details=ACTIONS.get(link.substring(ACTION_COPY.length()));if(details!=null)ui.copy(details.optString("command"));}else if(link.startsWith(THOUGHT_LINK)){String key=link.substring(THOUGHT_LINK.length());if(!EXPANDED.remove(key))EXPANDED.add(key);refresh(view);}else openFile.accept(link);}catch(Exception ignored){}});}}).build();
+                @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.syntaxHighlight(ChatTimeline::highlighted).linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else if(link.startsWith(ACTION_LINK))toggleAction(view,link.substring(ACTION_LINK.length()));else if(link.startsWith(ACTION_WINDOW))openAction.accept(link.substring(ACTION_WINDOW.length()));else if(link.startsWith(ACTION_COPY)){var details=ACTIONS.get(link.substring(ACTION_COPY.length()));if(details!=null)ui.copy(details.optString("command"));}else if(link.startsWith(PEER_LINK)){if(!EXPANDED.remove(link))EXPANDED.add(link);refresh(view);}else if(link.startsWith(THOUGHT_LINK)){String key=link.substring(THOUGHT_LINK.length());if(!EXPANDED.remove(key))EXPANDED.add(key);refresh(view);}else openFile.accept(link);}catch(Exception ignored){}});}}).build();
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(64));scroll.setVerticalScrollBarEnabled(false);
         var all=ui.col();content=all;all.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)keepAnchor();});messages=ui.col();all.addView(messages);live=ui.col();var head=ui.label("CODEX · ПИШЕТ",11,Ui.ACCENT);head.setTypeface(Typeface.DEFAULT_BOLD);live.addView(head);ui.gap(live,12);liveText=body();live.addView(liveText);live.setVisibility(GONE);all.addView(live);scroll.addView(all);addView(scroll,new LayoutParams(-1,-1));
         end=ui.button("В конец ↓",this::toEnd);end.setElevation(ui.dp(6));var ep=new LayoutParams(-2,ui.dp(48),Gravity.BOTTOM|Gravity.RIGHT);ep.setMargins(0,0,ui.dp(16),ui.dp(8));addView(end,ep);end.setVisibility(GONE);
@@ -266,9 +301,9 @@ final class ChatTimeline extends FrameLayout {
         boolean rebuild=start<0||array.length()<rendered.size();
         if(!rebuild&&changed)for(int i=start;i<Math.min(array.length(),start+rendered.size());i++){var m=array.optJSONObject(i);String old=rendered.get(m.optLong("sequence"));if(old!=null&&!old.equals(m.toString())){rebuild=true;break;}}
         if(rebuild){start=nextStart;rendered.clear();anchors.clear();for(var view:media.values())if(view.getParent() instanceof ViewGroup old)old.removeView(view);mediaAnchors.clear();userTitles.clear();messages.removeAllViews();if(start>0||more){messages.addView(ui.button("Загрузить предыдущие сообщения",()->{if(start>0){limit+=100;start=-1;render(history,lastLive,true);}else loadEarlier.run();}));ui.gap(messages,16);}}
-        for(int i=start;i<array.length();i++){var m=array.optJSONObject(i);long key=m.optLong("sequence");if(rendered.containsKey(key))continue;rendered.put(key,m.toString());String role=m.optString("role"),text=m.optString("text");boolean user=role.equals("user"),assistant=role.equals("assistant");
-            var card=ui.col();if(user){card.setBackground(ui.shape(Ui.PANEL,18));ui.pad(card,14,6);}var header=ui.row();var name=ui.label(user?"ВЫ":assistant?m.optString("provider","Codex").toUpperCase(Locale.ROOT):"СОБЫТИЕ",11,user?Ui.ACCENT:Ui.MUTED);name.setTypeface(Typeface.DEFAULT_BOLD);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.icon("copy","Копировать сообщение",()->ui.copy(withoutActions(text))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));card.addView(header);
-            var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else{t.setTag(text);render(t,narration(text));}if(!assistant&&!user){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();full.setTag(text);render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
+        for(int i=start;i<array.length();i++){var m=array.optJSONObject(i);long key=m.optLong("sequence");if(rendered.containsKey(key))continue;rendered.put(key,m.toString());String role=m.optString("role"),text=m.optString("text");boolean user=role.equals("user"),assistant=role.equals("assistant"),peer=role.equals("session");
+            var card=ui.col();if(user){card.setBackground(ui.shape(Ui.PANEL,18));ui.pad(card,14,6);}var header=ui.row();var name=ui.label(user?"ВЫ":assistant?m.optString("provider","Codex").toUpperCase(Locale.ROOT):peer?"ДРУГАЯ СЕССИЯ":"СОБЫТИЕ",11,user?Ui.ACCENT:Ui.MUTED);name.setTypeface(Typeface.DEFAULT_BOLD);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.icon("copy","Копировать сообщение",()->ui.copy(withoutActions(text))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));card.addView(header);
+            var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else if(peer){var message=new Peer(Long.toString(key),text);t.setTag(message);render(t,peer(message.key,text));}else{t.setTag(text);render(t,narration(text));}if(!assistant&&!user&&!peer){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();full.setTag(text);render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
         }
         if(!streaming.equals(lastLive)){lastLive=streaming;renderLive(streaming);}live.setVisibility(streaming.isEmpty()?GONE:VISIBLE);
         if(array.length()==0&&streaming.isEmpty()&&messages.getChildCount()==0){var empty=ui.col();ui.pad(empty,8,36);empty.addView(ui.title("Начнём с задачи"));ui.gap(empty,12);empty.addView(ui.label("Все действия выполняются на ноутбуке. Здесь — тот же разговор, очередь и результаты.",16,Ui.MUTED));messages.addView(empty);start=-1;}

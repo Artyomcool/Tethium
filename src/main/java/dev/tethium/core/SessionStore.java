@@ -644,6 +644,12 @@ public final class SessionStore implements AutoCloseable {
         var config=new org.sqlite.SQLiteConfig();config.setReadOnly(true);config.setBusyTimeout(5000);
         try(var connection=DriverManager.getConnection("jdbc:sqlite:"+database,config.toProperties())){return actionItem(connection,sessionId,itemId);}
     }
+    /** The session's Claude conversation, read past the store's lock like the step itself; null when it never ran on Claude. */
+    public String claudeConversation(String sessionId)throws SQLException{
+        var config=new org.sqlite.SQLiteConfig();config.setReadOnly(true);config.setBusyTimeout(5000);
+        try(var connection=DriverManager.getConnection("jdbc:sqlite:"+database,config.toProperties());var q=connection.prepareStatement("SELECT conversation_id FROM bindings WHERE session_id=? AND provider='CLAUDE'")){
+            q.setString(1,sessionId);try(var r=q.executeQuery()){return r.next()?r.getString(1):null;}}
+    }
     private static JsonNode actionItem(Connection connection,String sessionId,String itemId)throws Exception{
         var runs=new ArrayList<String>();
         try(var q=connection.prepareStatement("SELECT id FROM runs WHERE session_id=? ORDER BY rowid DESC LIMIT 400")){q.setString(1,sessionId);try(var r=q.executeQuery()){while(r.next())runs.add(r.getString(1));}}

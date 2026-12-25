@@ -182,9 +182,9 @@ public final class HostService implements AutoCloseable {
             case "/backlog" -> backlog.state(query(uri,"project"));
             case "/reminders" -> reminderState();
             case "/state" -> snapshot(query(uri, "session"),"window".equals(query(uri,"history")));
-            case "/history/index" -> historyIndex(query(uri,"session"),"true".equals(query(uri,"gallery")));
+            case "/history/index" -> historyIndex(query(uri,"session"),"true".equals(query(uri,"gallery")),query(uri,"open"));
             case "/action" -> actionDetails(query(uri,"session"),query(uri,"item"));
-            case "/history/page" -> historyPage(query(uri,"session"),Integer.parseInt(query(uri,"first")),Integer.parseInt(query(uri,"count")),"true".equals(query(uri,"gallery")));
+            case "/history/page" -> historyPage(query(uri,"session"),Integer.parseInt(query(uri,"first")),Integer.parseInt(query(uri,"count")),"true".equals(query(uri,"gallery")),query(uri,"open"));
             case "/messages" -> messagesBefore(query(uri,"session"),query(uri,"before")==null?Long.MAX_VALUE:Long.parseLong(query(uri,"before")),query(uri,"count")==null?100:Integer.parseInt(query(uri,"count")));
             case "/trash" -> trashList();
             case "/git" -> ProjectGit.read(Path.of(store.projects().stream().filter(p->p.id().equals(query(uri,"project"))).findFirst().orElseThrow().root()),query(uri,"op"),query(uri,"path"),query(uri,"commit"));
@@ -552,18 +552,33 @@ public final class HostService implements AutoCloseable {
         String type=item.path("type").asText();
         // Claude's tool items carry the description in "command" and the actual command in "detail"; Codex puts the command in "command".
         String command=item.hasNonNull("detail")?item.path("detail").asText():item.path("command").asText("");
-        if(command.isBlank()&&item.has("changes")){var paths=new StringBuilder();for(var c:item.path("changes"))paths.append(c.path("kind").asText()).append(' ').append(c.path("path").asText()).append('\n');command=paths.toString().strip();}
+        // Claude's own journal has the whole input, the output and the patch; the step stored here has only its headline.
+        ClaudeTranscript.Step step=null;
+        if(itemId.startsWith("toolu_"))try{step=ClaudeTranscript.find(ClaudeMemory.defaultHome(),store.claudeConversation(session),itemId);}catch(Exception e){System.err.println("Claude journal: "+e.getMessage());}
+        JsonNode colors=null;
+        if(command.isBlank()&&item.has("changes")){
+            var diff=new dev.tethium.core.DiffText();
+            for(var c:item.path("changes")){
+                if(c.has("diff"))diff.codex(c);
+                else if(step!=null&&step.input().isObject())diff.claude(c.path("path").asText(),step.input(),step.result());
+                else diff.file(c.path("kind").isObject()?c.path("kind").path("type").asText():c.path("kind").asText(),c.path("path").asText(),"");
+            }
+            command=diff.text();colors=diff.colors();
+            if(step==null&&itemId.startsWith("toolu_"))command+="\n(этой правки нет в журнале Claude: он ещё не дописан, тогда раскройте строку снова, или уже удалён)";
+        }
         if(command.isBlank()&&item.has("arguments")){
             // Readable "name: value" lines, not JSON with escaped line breaks.
-            var lines=new StringBuilder(item.path("tool").asText(item.path("name").asText()));var arguments=item.path("arguments");
+            var lines=new StringBuilder(item.path("tool").asText(item.path("name").asText()));var arguments=step!=null&&step.input().isObject()?step.input():item.path("arguments");
             if(arguments.isObject())for(var field:arguments.properties())lines.append('\n').append(field.getKey()).append(": ").append(field.getValue().isTextual()?field.getValue().asText():field.getValue().toString());
             else lines.append('\n').append(arguments.isTextual()?arguments.asText():arguments.toString());
             command=lines.toString().strip();
         }
         if(command.isBlank()&&item.has("query"))command=item.path("query").asText();
         String output=item.path("aggregatedOutput").asText(item.path("result").isTextual()?item.path("result").asText():"");
+        // A finished edit only says that it is done; a failed one says why.
+        if(output.isBlank()&&step!=null&&(colors==null||step.failed()))output=step.output();
         if(output.length()>20000)output=output.substring(0,20000)+"\n… (обрезано)";
-        return Json.object("type",type,"title",dev.tethium.core.ActionLines.label(item),"command",command.length()>40000?command.substring(0,40000)+"\n…":command,
+        return Json.object("type",type,"title",dev.tethium.core.ActionLines.label(item),"colors",colors,"command",colors==null&&command.length()>40000?command.substring(0,40000)+"\n…":command,
                 "output",output,"status",item.path("status").asText(""),"exitCode",item.path("exitCode").isNumber()?item.path("exitCode").asInt():null,
                 "durationMs",item.path("durationMs").isNumber()?item.path("durationMs").asLong():null,"cwd",item.path("cwd").asText(""));
     }
@@ -582,15 +597,17 @@ public final class HostService implements AutoCloseable {
         value.set("authLogin",claudeLogin==null?Json.object("available",false):claudeLogin.snapshot());return value;
     }
     private String historyVersion(String id)throws Exception{var live=running.get(id);return store.lastSequence(id)+"-"+store.messageRevision(id)+"-"+store.mediaRevision(id)+":"+(live==null?"done":System.identityHashCode(live)+":"+live.text.length());}
-    private JsonNode historyIndex(String id,boolean gallery)throws Exception{
+    /** With "open" (message numbers joined by dots, maybe none) messages of other sessions are folded: of the rest only the first piece is listed. */
+    private JsonNode historyIndex(String id,boolean gallery,String open)throws Exception{
         store.get(id);var entries=new ArrayList<JsonNode>(store.historyIndex(id));var live=running.get(id);
         if(live!=null){String text;synchronized(live.text){text=live.text.toString();}for(var piece:text.isEmpty()?List.<int[]>of():dev.tethium.core.HistoryChunks.split(text,SessionStore.HISTORY_CHUNK))entries.add(Json.object("sequence",-1,"role","assistant","provider",live.provider==null?"CODEX":live.provider.name(),"offset",piece[0],"length",piece[1],"lines",10,"title","","timestamp",live.activity.snapshot().path("startedAt").asLong(),"live",true));}
+        if(open!=null){var unfolded=Set.of(open.split("\\."));entries.removeIf(row->row.path("offset").asInt()>0&&row.path("role").asText().equals("session")&&!unfolded.contains(row.path("sequence").asText()));}
         entries.addAll(store.mediaHistory(id));entries.sort(Comparator.comparingLong((JsonNode row)->{long seq=row.has("anchor")?row.path("anchor").asLong():row.path("sequence").asLong();return seq==-1?Long.MAX_VALUE:seq;}).thenComparingInt(row->row.has("outputOffset")?row.path("outputOffset").asInt():row.path("offset").asInt()).thenComparingInt(row->row.path("kind").asText().equals("image")?1:0));
         return Json.object("version",historyVersion(id),"entries",gallery?HistoryImages.group(entries):entries);
     }
-    private JsonNode historyPage(String id,int first,int count,boolean gallery)throws Exception{
+    private JsonNode historyPage(String id,int first,int count,boolean gallery,String open)throws Exception{
         if(first<0||count<1||count>12)throw new IllegalArgumentException("History page must contain 1..12 chunks");
-        var index=historyIndex(id,gallery);var entries=index.path("entries");var result=Json.MAPPER.createArrayNode();
+        var index=historyIndex(id,gallery,open);var entries=index.path("entries");var result=Json.MAPPER.createArrayNode();
         for(int i=first;i<Math.min(entries.size(),first+count);i++){
             var entry=(com.fasterxml.jackson.databind.node.ObjectNode)entries.get(i).deepCopy();int offset=entry.path("offset").asInt(),length=entry.path("length").asInt();String text;
             if(entry.path("kind").asText().equals("gallery")){text="";}

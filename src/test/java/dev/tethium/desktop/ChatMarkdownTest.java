@@ -27,9 +27,19 @@ class ChatMarkdownTest {
 
             Готово.""";
         ChatMarkdown.showThoughts=true;String shown=markdown.render(live);
-        assertTrue(shown.contains("<div class='thought'>Сначала тесты.<br>Потом сборка…</div>"),shown);assertTrue(shown.contains("<p class='action'>Команда: Запускает тесты</p>\n<p class='action'>Файлы: A.java</p>"),shown);assertFalse(shown.contains("—"),shown);assertFalse(shown.contains("language-thought"),shown);
+        assertTrue(shown.contains("<div class='thought' id='thought-")&&shown.contains("'>Сначала тесты.<br>Потом сборка…</div>"),shown);assertTrue(shown.contains("<p class='action'>Команда: Запускает тесты</p>\n<p class='action'>Файлы: A.java</p>"),shown);assertFalse(shown.contains("—"),shown);assertFalse(shown.contains("language-thought"),shown);
         ChatMarkdown.showThoughts=false;String hidden=markdown.render(live);
         assertFalse(hidden.contains("Сначала тесты"),hidden);assertTrue(hidden.contains("class='action'"),hidden);ChatMarkdown.showThoughts=true;
+    }
+    @Test void messagesOfOtherSessionsAreFolded() {
+        var markdown = new ChatMarkdown(); String text = "От «Линия <1>»:\n**Готово.** " + "слово ".repeat(80);
+        String folded = markdown.peer("77", text, true, true);
+        assertTrue(folded.contains("<p>От «Линия &lt;1&gt;»:</p><p class='muted'>Готово. слово"), folded); assertTrue(folded.contains("… <a href='tethium-peer:77'>развернуть</a>"), folded); assertTrue(folded.length() < 400, folded);
+        assertEquals("", markdown.peer("77", "продолжение", false, true));
+        ChatMarkdown.togglePeer("77");
+        try { String open = markdown.peer("77", text, true, true); assertTrue(open.contains("<strong>Готово.</strong>") && open.contains(">свернуть</a>"), open); }
+        finally { ChatMarkdown.togglePeer("77"); }
+        assertFalse(markdown.peer("78", "От «Линия»:\nПауза снята.", true, true).contains("tethium-peer"), "a short one needs no folding");
     }
     @Test void aDashOfTheAgentsOwnIsPlainText() {
         var html = new ChatMarkdown().render("— Обычная реплика агента");

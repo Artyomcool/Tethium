@@ -29,6 +29,17 @@ public class ChatTimelineTest {
             assertTrue(shown,shown.contains(first+"\n\n`````\necho $1 ````x````\n`````\n"));
             assertTrue(shown,shown.contains("код выхода 0 · [Скопировать](tethium-action-copy:toolu_1)"));
             assertTrue(shown,shown.endsWith("\n\n"+second));
+            ChatTimeline.ACTIONS.put("toolu_2",new org.json.JSONObject().put("command","Новый файл a\n+b").put("colors",new org.json.JSONArray("[0,12,3]")));
+            shown=ChatTimeline.narration(text);
+            assertTrue(shown,shown.contains("\n````tethium-diff-toolu_2\nНовый файл a\n+b\n````\n"));
         }finally{ChatTimeline.ACTIONS.clear();}
+    }
+    @Test public void messagesOfOtherSessionsAreFolded() {
+        String text="От «Линия [1]»:\n**Готово.** "+"слово ".repeat(80),shown=ChatTimeline.peer("77",text);
+        assertTrue(shown,shown.startsWith("От «Линия \\[1\\]»:\n\nГотово. слово"));
+        assertTrue(shown,shown.endsWith("… [развернуть](tethium-peer:77)"));
+        ChatTimeline.EXPANDED.add("tethium-peer:77");
+        try{assertEquals("[свернуть](tethium-peer:77)\n\n"+text,ChatTimeline.peer("77",text));}finally{ChatTimeline.EXPANDED.clear();}
+        assertEquals("От «Линия»:\nПауза снята.",ChatTimeline.peer("78","От «Линия»:\nПауза снята."));
     }
 }

@@ -25,6 +25,8 @@ final class ChatTheme {
                 ".thought{color:" + Theme.hex(Theme.MUTED) + ";font-style:italic;font-size:12px;margin:4px 0 8px 12px;}" +
                 ".action{color:" + Theme.hex(Theme.MUTED) + ";font-size:12px;margin:1px 0 1px 10px;}" +
                 ".command{margin:0 0 0 10px;}.output{color:" + Theme.hex(Theme.MUTED) + ";}" +
+                ".diff{margin:8px 0 12px 10px;padding:8px 0;background:" + Theme.hex(Theme.SIDEBAR) + ";}.diff pre{font-family:Consolas;margin:0;padding:0 12px;}" +
+                ".added pre{background:" + Theme.hex(DiffColors.ADDED) + ";}.removed pre{background:" + Theme.hex(DiffColors.REMOVED) + ";}" +
                 ".commandinfo{color:" + Theme.hex(Theme.MUTED) + ";font-size:11px;margin:1px 0 8px 10px;}" +
                 "table{border-collapse:collapse;margin:12px 0;}th,td{border:1px solid #555b68;padding:6px 10px;text-align:left;}th{background:#303541;}" +
                 "hr{border:0;height:1px;background:" + Theme.hex(Theme.BORDER) + ";margin:12px 0;}" +

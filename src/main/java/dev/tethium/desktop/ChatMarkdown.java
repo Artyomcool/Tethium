@@ -55,6 +55,25 @@ final class ChatMarkdown {
     private static final java.util.Set<String> EXPANDED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     static void toggleThought(String key) { if (!EXPANDED.remove(key)) EXPANDED.add(key); epoch++; }
 
+    static final String PEER_LINK = "tethium-peer:", PEER_ID = "peer-";
+    /** Messages of other sessions the reader unfolded, by message number; the rest show their beginning only. */
+    private static final java.util.Set<String> PEERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static void togglePeer(String sequence) { if (!PEERS.remove(sequence)) PEERS.add(sequence); epoch++; }
+    static boolean peerOpen(String sequence) { return PEERS.contains(sequence); }
+    static String openPeers() { return String.join(".", new java.util.TreeSet<>(PEERS)); }
+    private static final java.util.regex.Pattern PEER_HEAD = java.util.regex.Pattern.compile("\\A((?:От «|Результат сессии «)[^\\n]*):[ ]*\\n");
+    /** One piece of a message from another session. A short message is shown whole; a longer one folds to its first line and beginning. */
+    String peer(String sequence, String text, boolean first, boolean last) {
+        var head = PEER_HEAD.matcher(text); String title = first && head.find() ? head.group(1) : "", body = title.isEmpty() ? text : text.substring(head.end());
+        String beginning = beginning(body.replaceAll("\\*\\*|`", "").replaceAll("(?m)^#+ ", ""));
+        if (beginning == null && first && last) return render(text);
+        String link = "<a href='" + PEER_LINK + sequence + "'>";
+        if (!peerOpen(sequence)) return !first ? "" : "<div id='" + PEER_ID + sequence + "'>" + (title.isEmpty() ? "" : "<p>" + Theme.escape(title) + ":</p>") + "<p class='muted'>" + Theme.escape(beginning == null ? body.strip() : beginning) + "… " + link + "развернуть</a></p></div>";
+        // Long ones can be folded from either end.
+        String top = first && (!last || text.length() > 2000) ? "<p>" + link + "свернуть</a></p>" : "", bottom = last ? "<p>" + link + "свернуть</a></p>" : "";
+        return first ? "<div id='" + PEER_ID + sequence + "'>" + top + render(text) + bottom + "</div>" : render(text) + bottom;
+    }
+
     /** Grows with every fold or unfold, so HTML cached or being rendered before it is not reused. */
     static volatile int epoch;
     static final String COMMAND_COPY = "tethium-action-copy:", COMMAND_WINDOW = "tethium-action-window:";
@@ -78,7 +97,9 @@ final class ChatMarkdown {
         if (details.has("error")) return "<p class='commandinfo'>" + Theme.escape(details.path("error").asText()) + "</p>";
         if (details.isEmpty()) return "<p class='commandinfo'>Загружаю…</p>";
         String command = details.path("command").asText().strip(), output = details.path("output").asText().stripTrailing(), info = actionInfo(details);
-        var block = new StringBuilder("<div class='command'><pre><code>").append(Theme.escape(command.isEmpty() ? "(подробностей нет)" : head(command, 60, 6000))).append("</code></pre></div>");
+        boolean diff = details.path("colors").isArray() && !command.isEmpty();
+        String shown = command.isEmpty() ? "(подробностей нет)" : diff ? head(command, 150, 12000) : head(command, 60, 6000);
+        var block = new StringBuilder(diff ? DiffColors.html(shown, details.path("colors")) : "<div class='command'><pre><code>" + Theme.escape(shown) + "</code></pre></div>");
         if (!output.isBlank()) block.append("<div class='command'><pre><code class='output'>").append(Theme.escape(head(output, 40, 4000))).append("</code></pre></div>");
         return block.append("<p class='commandinfo'>").append(info.isEmpty() ? "" : Theme.escape(info) + " · ").append("<a href='").append(COMMAND_COPY).append(id).append("'>Скопировать</a> · <a href='")
                 .append(COMMAND_WINDOW).append(id).append("'>В отдельном окне</a></p>").toString();
