@@ -56,8 +56,28 @@ final class VirtualHistory implements AutoCloseable {
     VirtualHistory(HostClient host,ChatTranscript text,JScrollPane scroll,ChatNavigation navigation){
         this.host=host;this.text=text;this.scroll=scroll;this.navigation=navigation;this.trace=navigation.trace();debounce.setRepeats(false);
         scroll.getVerticalScrollBar().addAdjustmentListener(e->{if(enabled&&!layingOut)debounce.restart();});
-        scroll.getViewport().addComponentListener(new ComponentAdapter(){@Override public void componentResized(ComponentEvent e){if(enabled&&scroll.getViewport().getWidth()>0){var saved=navigation.beforeChange(false);int anchor=at(Math.max(0,bottomEdge()-1)),offset=bottomEdge()-prefix[anchor];boolean changed=width!=scroll.getViewport().getWidth();trace.operation("history.resize","oldWidth",width,"newWidth",scroll.getViewport().getWidth(),"changed",changed,"anchor",anchor,"offset",offset);if(changed)measured.clear();reindex();restore(saved,fromBottom(prefix[anchor]+offset));if(changed)first=-1;debounce.restart();}}});
+        scroll.getViewport().addComponentListener(new ComponentAdapter(){@Override public void componentResized(ComponentEvent e){if(enabled&&scroll.getViewport().getWidth()>0){var saved=navigation.beforeChange(false);int anchor=at(Math.max(0,bottomEdge()-1)),offset=bottomEdge()-prefix[anchor];boolean changed=width!=scroll.getViewport().getWidth();trace.operation("history.resize","oldWidth",width,"newWidth",scroll.getViewport().getWidth(),"changed",changed,"anchor",anchor,"offset",offset);var held=changed&&!saved.tail()?textAnchor():null;if(changed){measured.clear();relayout();}reindex();restore(saved,anchoredY(held,fromBottom(prefix[anchor]+offset)));debounce.restart();}}});
     }
+    /**
+     * A new width lays out the page already on screen at once. Waiting for the core to send the same page again left the text at its
+     * old width under estimated heights: its bottom was cut off and out of reach for as long as the core took to answer.
+     */
+    private void relayout(){
+        if(first<0||first>=entries.size()||!text.isVisible())return;
+        layoutText(Math.max(200,scroll.getViewport().getExtentSize().width));
+    }
+    /** Lays the current document out at this width and records the real height of each shown chunk. */
+    private int layoutText(int target){
+        text.setSize(target,Math.max(100,text.getPreferredSize().height));text.setSize(target,Math.max(100,text.getPreferredSize().height));renderedWidth=target;
+        int height=text.getPreferredSize().height,previousY=0,last=Math.min(end,entries.size());
+        if(!(text.getDocument() instanceof HTMLDocument doc))return height;
+        for(int i=first;i<last;i++){int nextY=height;if(i+1<last){var element=doc.getElement("chunk-"+(i+1));try{if(element!=null)nextY=(int)text.modelToView2D(element.getStartOffset()).getY();}catch(Exception ignored){}}
+            measured.put(key(entries.get(i)),Math.max(24,nextY-previousY));previousY=nextY;
+        }
+        text.setSize(target,height);return height;
+    }
+    /** Never shorter than the shown text, whose rows may have only estimated heights for a moment. */
+    private int contentHeight(){return Math.max(scroll.getViewport().getHeight(),Math.max(prefix[prefix.length-1],first>=0&&text.isVisible()?text.getY()+text.getHeight():0));}
     boolean enabled(){return enabled;}
     void activate(String id,boolean tail){
         trace.session(id);
@@ -98,8 +118,8 @@ final class VirtualHistory implements AutoCloseable {
         width=Math.max(200,scroll.getViewport().getExtentSize().width);prefix=new int[entries.size()+1];
         int columns=Math.max(20,(width-60)/7);
         for(int i=0;i<entries.size();i++){var row=entries.get(i);int estimate=48+20*Math.max(row.path("lines").asInt(1),1+row.path("length").asInt()/columns);if(row.path("kind").asText().equals("gallery"))estimate=galleryHeight(row,width-64);int h=measured.getOrDefault(key(row),estimate);prefix[i+1]=(int)Math.min(1_500_000_000L,(long)prefix[i]+h);}
-        surface.revalidate();surface.setSize(width,Math.max(scroll.getViewport().getHeight(),prefix[entries.size()]));
         if(first>=0&&first<entries.size())text.setLocation(0,prefix[first]);
+        surface.revalidate();surface.setSize(width,contentHeight());
         trace.event("history.reindex","previousTotal",previousTotal,"total",prefix[prefix.length-1],"entries",entries.size(),"measured",measured.size(),"first",first,"end",end,"width",width);
     }
     private int positionOf(long sequence){for(int i=0;i<entries.size();i++)if(entries.get(i).path("sequence").asLong()==sequence)return prefix[i];return -1;}
@@ -139,11 +159,7 @@ final class VirtualHistory implements AutoCloseable {
                 if(first==start&&renderedWidth==width&&visibleHtml.equals(rendered)&&!forceTail){trace.event("history.page.identical");renderedVersion=version;return;}
                 trace.operation("history.page.replace","rangeChanged",first!=start,"widthChanged",renderedWidth!=width,"htmlChanged",!visibleHtml.equals(rendered),"forceTail",forceTail,"start",start,"htmlLength",rendered.length());
                 var saved=navigation.beforeChange(forceTail);var textAnchor=saved.tail()?null:textAnchor();trace.event("history.anchor","chunk",textAnchor==null?null:textAnchor.chunk,"character",textAnchor==null?-1:textAnchor.character,"pixelOffset",textAnchor==null?0:textAnchor.pixelOffset);forceTail=false;int anchor=at(Math.max(0,bottomEdge()-1)),offset=bottomEdge()-prefix[anchor];
-                first=start;end=start+page.path("entries").size();renderedVersion=version;visibleHtml=rendered;renderedWidth=width;text.renderingPage=true;text.setText(rendered);text.setSize(width,Math.max(100,text.getPreferredSize().height));text.setSize(width,Math.max(100,text.getPreferredSize().height));
-                var doc=(HTMLDocument)text.getDocument();int height=text.getPreferredSize().height;int previousY=0;
-                for(int i=first;i<end;i++){int nextY=height;if(i+1<end){var element=doc.getElement("chunk-"+(i+1));try{if(element!=null)nextY=(int)text.modelToView2D(element.getStartOffset()).getY();}catch(Exception ignored){}}
-                    var row=entries.get(i);measured.put(key(row),Math.max(24,nextY-previousY));previousY=nextY;
-                }
+                first=start;end=start+page.path("entries").size();renderedVersion=version;visibleHtml=rendered;text.renderingPage=true;text.setText(rendered);int height=layoutText(width);
                 reindex();text.setBounds(0,prefix[first],width,height);text.setVisible(true);restore(saved,anchoredY(textAnchor,fromBottom(prefix[Math.min(anchor,entries.size())]+offset)));surface.repaint();trace.event("history.page.applied","first",first,"end",end,"height",height);SwingUtilities.invokeLater(()->{text.renderingPage=false;trace.event("history.page.settled");});
                 debounce.restart();
             });
@@ -171,7 +187,7 @@ final class VirtualHistory implements AutoCloseable {
     }
     private final class Surface extends JPanel implements Scrollable {
         Surface(){super(null);setBackground(Theme.BACKGROUND);}
-        @Override public Dimension getPreferredSize(){return new Dimension(Math.max(200,width),Math.max(scroll.getViewport().getHeight(),prefix[prefix.length-1]));}
+        @Override public Dimension getPreferredSize(){return new Dimension(Math.max(200,width),contentHeight());}
         @Override protected void paintComponent(Graphics g){super.paintComponent(g);if(!indexKnown||!entries.isEmpty()&&(first<0||at(scroll.getVerticalScrollBar().getValue())<first||at(scroll.getVerticalScrollBar().getValue())>=end)){g.setColor(Theme.MUTED);g.drawString(error.isEmpty()?"Загружаем историю…":error,24,scroll.getVerticalScrollBar().getValue()+30);}}
         public Dimension getPreferredScrollableViewportSize(){return new Dimension(600,500);}
         public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return 36;}
