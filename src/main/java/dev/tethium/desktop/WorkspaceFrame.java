@@ -1232,7 +1232,23 @@ public final class WorkspaceFrame extends JFrame {
         String quote=text.strip().lines().map(line->"> "+line).collect(java.util.stream.Collectors.joining("\n"));
         input.replaceSelection((input.getCaretPosition()>0?"\n\n":"")+quote+"\n\n"); input.requestFocusInWindow();
     }
-    private void rerenderChat(){chatSignature=null;if(pagedHistory!=null)pagedHistory.rerender();if(!disposed)poller.execute(this::poll);}
+    private void rerenderChat(){rerenderChat(null);}
+    private void rerenderChat(String clicked){chatSignature=null;if(pagedHistory!=null)pagedHistory.rerender(clicked);if(!disposed)poller.execute(this::poll);}
+    /** A click on an action line unfolds the command under it and folds it back. "Loading" appears only when the core is slow. */
+    private void toggleAction(String link){
+        String session=selected,item=link.substring(dev.tethium.core.ActionLines.ACTION_LINK.length());if(session==null)return;
+        if(ChatMarkdown.actionShown(item)){ChatMarkdown.hideAction(item);rerenderChat(link);return;}
+        var slow=new javax.swing.Timer(400,e->{if(!ChatMarkdown.actionShown(item)){ChatMarkdown.showAction(item,Json.object());if(session.equals(selected))rerenderChat(link);}});slow.setRepeats(false);slow.start();
+        io.submit(()->{
+            JsonNode details;try{details=host.get("/action?session="+java.net.URLEncoder.encode(session,java.nio.charset.StandardCharsets.UTF_8)+"&item="+java.net.URLEncoder.encode(item,java.nio.charset.StandardCharsets.UTF_8));}
+            catch(Exception e){details=Json.object("error",e.getMessage()==null?"Не удалось загрузить команду":e.getMessage());}
+            var loaded=details;SwingUtilities.invokeLater(()->{
+                boolean waiting=slow.isRunning();slow.stop();
+                if(!waiting&&!ChatMarkdown.actionShown(item))return; // folded again while loading
+                ChatMarkdown.showAction(item,loaded);if(session.equals(selected))rerenderChat(link);
+            });
+        });
+    }
     /** An action line clicked: the full command (or tool call) and the start of its output, selectable and copyable. */
     private void showAction(String item){
         String session=selected;if(session==null)return;
@@ -1244,7 +1260,7 @@ public final class WorkspaceFrame extends JFrame {
                 if(a.path("exitCode").isNumber())meta.append("Код выхода: ").append(a.path("exitCode").asInt()).append("   ");
                 if(a.path("durationMs").isNumber())meta.append(String.format(java.util.Locale.ROOT,"Время: %.1f с",a.path("durationMs").asLong()/1000.0));
                 var command=new JTextArea(a.path("command").asText());command.setEditable(false);command.setLineWrap(true);command.setWrapStyleWord(false);command.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
-                var output=new JTextArea(a.path("output").asText().isBlank()?"(вывода нет)":a.path("output").asText());output.setEditable(false);output.setLineWrap(true);output.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
+                var output=new JTextArea(a.path("output").asText().isBlank()?"(вывод пуст или не сохранён)":a.path("output").asText());output.setEditable(false);output.setLineWrap(true);output.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
                 var panel=new JPanel(new BorderLayout(0,8));
                 var top=new JPanel(new BorderLayout(0,4));top.add(new JLabel(meta.toString()),BorderLayout.NORTH);var cs=new JScrollPane(command);cs.setPreferredSize(new Dimension(760,160));top.add(cs);
                 panel.add(top,BorderLayout.NORTH);var os=new JScrollPane(output);os.setPreferredSize(new Dimension(760,320));
@@ -1262,8 +1278,10 @@ public final class WorkspaceFrame extends JFrame {
     }
     private void openLink(String link) {
         if (link == null || link.isBlank() || link.startsWith("#")) return;
-        if (link.startsWith(dev.tethium.core.ActionLines.ACTION_LINK)) { showAction(link.substring(dev.tethium.core.ActionLines.ACTION_LINK.length())); return; }
-        if (link.startsWith(ChatMarkdown.THOUGHT_LINK)) { ChatMarkdown.toggleThought(link.substring(ChatMarkdown.THOUGHT_LINK.length())); rerenderChat(); return; }
+        if (link.startsWith(dev.tethium.core.ActionLines.ACTION_LINK)) { toggleAction(link); return; }
+        if (link.startsWith(ChatMarkdown.COMMAND_WINDOW)) { showAction(link.substring(ChatMarkdown.COMMAND_WINDOW.length())); return; }
+        if (link.startsWith(ChatMarkdown.COMMAND_COPY)) { var details = ChatMarkdown.action(link.substring(ChatMarkdown.COMMAND_COPY.length())); if (details != null) Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(details.path("command").asText()), null); return; }
+        if (link.startsWith(ChatMarkdown.THOUGHT_LINK)) { ChatMarkdown.toggleThought(link.substring(ChatMarkdown.THOUGHT_LINK.length())); rerenderChat(link); return; }
         try {
             if (link.startsWith("https://") || link.startsWith("http://")) { OpenOutside.browse(URI.create(link), this::error); return; }
             String clean = link.replaceFirst(":\\d+(?::\\d+)?$", "");

@@ -183,7 +183,13 @@ public final class MainActivity extends Activity {
             });
         }catch(Exception e){main.post(()->Toast.makeText(this,"Не удалось открыть шаг: "+e.getMessage(),Toast.LENGTH_LONG).show());}});
     }
-    private ChatTimeline newTimeline(){var t=new ChatTimeline(this,ui);t.quote=this::quote;t.openFile=this::previewFile;t.openAction=this::showAction;t.loadImage=this::loadImage;t.openImage=this::openImage;t.currentRequest=s->{requestButton.setText(s);requestButton.setContentDescription("Перейти к запросу: "+s);};t.atEnd=this::markSeen;t.loadEarlier=this::loadEarlier;return t;}
+    private void loadAction(String item,java.util.function.BiConsumer<JSONObject,String> done){
+        var c=connection;String session=selected;if(c==null||session.isEmpty()){done.accept(null,"Нет связи с ноутбуком");return;}
+        io.execute(()->{JSONObject details=null;String failure=null;
+            try{details=c.request("/action?session="+android.net.Uri.encode(session)+"&item="+android.net.Uri.encode(item),null);}catch(Exception e){failure=e.getMessage()==null?"Не удалось загрузить команду":e.getMessage();}
+            var loaded=details;String problem=failure;main.post(()->done.accept(loaded,problem));});
+    }
+    private ChatTimeline newTimeline(){var t=new ChatTimeline(this,ui);t.loadAction=this::loadAction;t.quote=this::quote;t.openFile=this::previewFile;t.openAction=this::showAction;t.loadImage=this::loadImage;t.openImage=this::openImage;t.currentRequest=s->{requestButton.setText(s);requestButton.setContentDescription("Перейти к запросу: "+s);};t.atEnd=this::markSeen;t.loadEarlier=this::loadEarlier;return t;}
     private void storeCurrentView(){if(currentView!=null){currentView.history=history;currentView.more=historyMore;currentView.liveRun=liveRun;}}
     /** Shows the cached view of a session or a fresh one; returns true when the session must be loaded from the laptop. */
     private boolean bindSession(String id){

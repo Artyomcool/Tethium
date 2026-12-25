@@ -43,11 +43,53 @@ final class ChatMarkdown {
             thought.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(shown));
         }
         thought.appendTail(out);
-        return out.toString();
+        return unfoldActions(out.toString());
     }
     static final String THOUGHT_LINK = "tethium-thought:";
     private static final java.util.Set<String> EXPANDED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    static void toggleThought(String key) { if (!EXPANDED.remove(key)) EXPANDED.add(key); }
+    static void toggleThought(String key) { if (!EXPANDED.remove(key)) EXPANDED.add(key); epoch++; }
+
+    /** Grows with every fold or unfold, so HTML cached or being rendered before it is not reused. */
+    static volatile int epoch;
+    static final String COMMAND_COPY = "tethium-action-copy:", COMMAND_WINDOW = "tethium-action-window:";
+    /** Steps unfolded under their action line, by tool call id; an empty object while the core is being asked. */
+    private static final java.util.Map<String, com.fasterxml.jackson.databind.JsonNode> ACTIONS = new java.util.concurrent.ConcurrentHashMap<>();
+    static boolean actionShown(String id) { return ACTIONS.containsKey(id); }
+    static com.fasterxml.jackson.databind.JsonNode action(String id) { return ACTIONS.get(id); }
+    static void showAction(String id, com.fasterxml.jackson.databind.JsonNode details) { ACTIONS.put(id, details); epoch++; }
+    static void hideAction(String id) { ACTIONS.remove(id); epoch++; }
+    private static final java.util.regex.Pattern ACTION_ROW = java.util.regex.Pattern.compile("<p class='action'><a [^>]*href=\"" + dev.tethium.core.ActionLines.ACTION_LINK + "([A-Za-z0-9_.:-]+)\"[^>]*>.*?</p>", java.util.regex.Pattern.DOTALL);
+    private static String unfoldActions(String html) {
+        if (ACTIONS.isEmpty()) return html;
+        var row = ACTION_ROW.matcher(html); var out = new StringBuilder();
+        while (row.find()) {
+            var details = ACTIONS.get(row.group(1));
+            row.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(row.group() + (details == null ? "" : actionBlock(row.group(1), details))));
+        }
+        return row.appendTail(out).toString();
+    }
+    private static String actionBlock(String id, com.fasterxml.jackson.databind.JsonNode details) {
+        if (details.has("error")) return "<p class='commandinfo'>" + Theme.escape(details.path("error").asText()) + "</p>";
+        if (details.isEmpty()) return "<p class='commandinfo'>Загружаю…</p>";
+        String command = details.path("command").asText().strip(), output = details.path("output").asText().stripTrailing(), info = actionInfo(details);
+        var block = new StringBuilder("<div class='command'><pre><code>").append(Theme.escape(command.isEmpty() ? "(подробностей нет)" : head(command, 60, 6000))).append("</code></pre></div>");
+        if (!output.isBlank()) block.append("<div class='command'><pre><code class='output'>").append(Theme.escape(head(output, 40, 4000))).append("</code></pre></div>");
+        return block.append("<p class='commandinfo'>").append(info.isEmpty() ? "" : Theme.escape(info) + " · ").append("<a href='").append(COMMAND_COPY).append(id).append("'>Скопировать</a> · <a href='")
+                .append(COMMAND_WINDOW).append(id).append("'>В отдельном окне</a></p>").toString();
+    }
+    static String actionInfo(com.fasterxml.jackson.databind.JsonNode details) {
+        var parts = new java.util.ArrayList<String>();
+        if (!details.path("cwd").asText().isBlank()) parts.add(details.path("cwd").asText());
+        if (details.path("exitCode").isNumber()) parts.add("код выхода " + details.path("exitCode").asInt());
+        if (details.path("durationMs").isNumber()) parts.add(String.format(java.util.Locale.ROOT, "%.1f с", details.path("durationMs").asLong() / 1000.0));
+        return String.join(" · ", parts);
+    }
+    /** The beginning of a long text; the whole of it is in the separate window. */
+    private static String head(String text, int lines, int characters) {
+        int end = 0; for (int i = 0; i < lines && end >= 0; i++) { int next = text.indexOf('\n', end); end = next < 0 ? -1 : next + 1; }
+        int cut = Math.min(end < 0 ? text.length() : end, characters);
+        return cut >= text.length() ? text : text.substring(0, cut).stripTrailing() + "\n… (целиком — в отдельном окне)";
+    }
     /** Codex-native rich output markers have no renderer in Tethium; retain their published file as a normal chat link. */
     static String visualizeLinks(String text){
         var matcher=VISUALIZE.matcher(text);var out=new StringBuffer();

@@ -138,7 +138,7 @@ final class VirtualHistory implements AutoCloseable {
         if(pageLoading)return;trace.operation("history.page.request","first",first,"end",end,"wanted",wanted,"visible",visible,"tail",tail,"forceTail",forceTail,"version",version,"renderedVersion",renderedVersion,"width",width);pageLoading=true;long expected=generation,serial=++request;String id=session;int start=wanted;
         loader.submit(()->{try{var page=host.get("/history/page?gallery=true&session="+id+"&first="+start+"&count="+WINDOW);var body=new StringBuilder();
             for(var row:page.path("entries")){
-                String role=row.path("role").asText(),cacheKey=id+":"+key(row)+":"+(row.path("live").asBoolean()?page.path("version").asText():row.path("length").asText())+":"+row.path("revision").asLong()+":"+row.path("mediaVersion").asLong();
+                String role=row.path("role").asText(),cacheKey=id+":"+key(row)+":"+(row.path("live").asBoolean()?page.path("version").asText():row.path("length").asText())+":"+row.path("revision").asLong()+":"+row.path("mediaVersion").asLong()+":"+ChatMarkdown.epoch;
                 String html; synchronized(htmlCache){html=htmlCache.get(cacheKey);}
                 // reset/close also take this lock on the UI thread; never hold it during a thumbnail download.
                 if(html==null){
@@ -159,8 +159,11 @@ final class VirtualHistory implements AutoCloseable {
                 if(first==start&&renderedWidth==width&&visibleHtml.equals(rendered)&&!forceTail){trace.event("history.page.identical");renderedVersion=version;return;}
                 trace.operation("history.page.replace","rangeChanged",first!=start,"widthChanged",renderedWidth!=width,"htmlChanged",!visibleHtml.equals(rendered),"forceTail",forceTail,"start",start,"htmlLength",rendered.length());
                 var saved=navigation.beforeChange(forceTail);var textAnchor=saved.tail()?null:textAnchor();trace.event("history.anchor","chunk",textAnchor==null?null:textAnchor.chunk,"character",textAnchor==null?-1:textAnchor.character,"pixelOffset",textAnchor==null?0:textAnchor.pixelOffset);forceTail=false;int anchor=at(Math.max(0,bottomEdge()-1)),offset=bottomEdge()-prefix[anchor];
+                String held=heldLink;heldLink=null;int heldY=linkY(held),onScreen=text.getY()+heldY-scroll.getVerticalScrollBar().getValue();
                 first=start;end=start+page.path("entries").size();renderedVersion=version;visibleHtml=rendered;text.renderingPage=true;text.setText(rendered);int height=layoutText(width);
-                reindex();text.setBounds(0,prefix[first],width,height);text.setVisible(true);restore(saved,anchoredY(textAnchor,fromBottom(prefix[Math.min(anchor,entries.size())]+offset)));surface.repaint();trace.event("history.page.applied","first",first,"end",end,"height",height);SwingUtilities.invokeLater(()->{text.renderingPage=false;trace.event("history.page.settled");});
+                reindex();text.setBounds(0,prefix[first],width,height);text.setVisible(true);int linkNow=heldY<0?-1:linkY(held);
+                if(linkNow>=0){restore(saved,Math.max(0,text.getY()+linkNow-onScreen),true);navigation.stayHere();}
+                else restore(saved,anchoredY(textAnchor,fromBottom(prefix[Math.min(anchor,entries.size())]+offset)));surface.repaint();trace.event("history.page.applied","first",first,"end",end,"height",height);SwingUtilities.invokeLater(()->{text.renderingPage=false;trace.event("history.page.settled");});
                 debounce.restart();
             });
         }catch(Exception failure){SwingUtilities.invokeLater(()->{if(expected==generation){pageLoading=false;error=failure.getMessage();trace.event("history.page.failed","failure",failure.getClass().getSimpleName());surface.repaint();}});}});
@@ -196,6 +199,16 @@ final class VirtualHistory implements AutoCloseable {
         public boolean getScrollableTracksViewportHeight(){return false;}
     }
     /** Renders the shown rows again, e.g. after a thought was folded or unfolded; the position is kept. */
-    void rerender(){if(closed)return;synchronized(htmlCache){htmlCache.clear();}renderedVersion="";debounce.restart();}
+    void rerender(){rerender(null);}
+    /** The clicked link stays where it is on the screen: what unfolds goes below it. A page rendered before the click is dropped. */
+    void rerender(String clicked){if(closed)return;heldLink=clicked;synchronized(htmlCache){htmlCache.clear();}request++;pageLoading=false;renderedVersion="";debounce.restart();}
+    private String heldLink;
+    /** Vertical place of a link in the shown document, or -1. */
+    private int linkY(String link){
+        if(link==null||first<0||!(text.getDocument() instanceof HTMLDocument doc))return -1;
+        for(var it=doc.getIterator(javax.swing.text.html.HTML.Tag.A);it.isValid();it.next())if(link.equals(it.getAttributes().getAttribute(javax.swing.text.html.HTML.Attribute.HREF)))
+            try{return (int)text.modelToView2D(it.getStartOffset()).getY();}catch(Exception ignored){return -1;}
+        return -1;
+    }
     @Override public void close(){closed=true;trace.close();generation++;debounce.stop();loader.shutdownNow();synchronized(htmlCache){htmlCache.clear();}}
 }

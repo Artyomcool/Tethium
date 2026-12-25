@@ -126,6 +126,8 @@ final class ChatNavigation extends JPanel {
         } finally { restoring = false; rendering = false; renderingPosition = null; }
         updateSelection();
     }
+    /** After something was unfolded in place: new output must not pull the reader away unless the end is still in view. */
+    void stayHere() { followTail = atEnd(); requestedTask = null; navigation++; updateSelection(); }
     private Position position() {
         int y = history.getVerticalScrollBar().getValue(), index = currentIndex(y);
         return new Position(followTail, y, index < 0 ? -1 : tasks.get(index).sequence, index < 0 ? 0 : y - positions[index], navigation);

@@ -95,7 +95,61 @@ final class ChatTimeline extends FrameLayout {
         return text.replaceAll("(?ms)^```thought\\R.*?(^```[ \\t]*(\\R|\\z)|\\z)","").replaceAll("(?m)^"+ACTION+".*(\\R|\\z)","").replaceAll("\n{3,}","\n\n").strip();
     }
     /** Thought blocks become quotes (or vanish when hidden). */
-    static String narration(String text){
+    static String narration(String text){return unfoldActions(thoughts(text));}
+    static final String ACTION_WINDOW="tethium-action-window:",ACTION_COPY="tethium-action-copy:";
+    /** Steps unfolded under their action line, by tool call id; an empty object while the laptop is being asked. */
+    static final Map<String,JSONObject> ACTIONS=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Pattern ACTION_ROW=Pattern.compile("(?m)^"+ACTION+"\\[.*\\]\\("+"tethium-action:([A-Za-z0-9_.:-]+)\\)[ ]*$");
+    private static String unfoldActions(String text){
+        if(ACTIONS.isEmpty()||!text.contains(ACTION_LINK))return text;
+        var row=ACTION_ROW.matcher(text);var out=new StringBuffer();
+        while(row.find()){
+            var details=ACTIONS.get(row.group(1));
+            row.appendReplacement(out,java.util.regex.Matcher.quoteReplacement(details==null?row.group():row.group().stripTrailing()+"\n\n"+actionBlock(row.group(1),details)+"\n"));
+        }
+        row.appendTail(out);return out.toString();
+    }
+    private static String actionBlock(String id,JSONObject details){
+        if(details.has("error"))return "> "+details.optString("error").replace('\n',' ')+"\n";
+        if(details.length()==0)return "> Загружаю…\n";
+        String command=details.optString("command").strip(),output=details.optString("output").stripTrailing();
+        var block=new StringBuilder(fenced(command.isEmpty()?"(подробностей нет)":head(command,40,4000)));
+        if(!output.isBlank())block.append(fenced(head(output,25,2500)));
+        var info=new StringBuilder();
+        if(details.has("exitCode")&&!details.isNull("exitCode"))info.append("код выхода ").append(details.optInt("exitCode")).append(" · ");
+        if(details.has("durationMs")&&!details.isNull("durationMs"))info.append(String.format(Locale.ROOT,"%.1f с · ",details.optLong("durationMs")/1000.0));
+        return block.append("> ").append(info).append("[Скопировать](").append(ACTION_COPY).append(id).append(") · [В отдельном окне](").append(ACTION_WINDOW).append(id).append(")\n").toString();
+    }
+    /** The fence is longer than any run of backticks inside, so the command cannot close it. */
+    private static String fenced(String body){
+        int longest=3,run=0;for(int i=0;i<body.length();i++){run=body.charAt(i)=='`'?run+1:0;longest=Math.max(longest,run);}
+        String fence="`".repeat(longest+1);return fence+"\n"+body+"\n"+fence+"\n\n";
+    }
+    private static String head(String text,int lines,int characters){
+        int end=0;for(int i=0;i<lines&&end>=0;i++){int next=text.indexOf('\n',end);end=next<0?-1:next+1;}
+        int cut=Math.min(end<0?text.length():end,characters);
+        return cut>=text.length()?text:text.substring(0,cut).stripTrailing()+"\n… (целиком — в отдельном окне)";
+    }
+    /** Loads what an action line stands for; the error message comes second when it fails. Called back on the main thread. */
+    BiConsumer<String,BiConsumer<JSONObject,String>> loadAction=(id,done)->{};
+    private void toggleAction(View view,String id){
+        if(ACTIONS.remove(id)!=null){refresh(view);return;}
+        ACTIONS.put(id,new JSONObject());refresh(view);
+        loadAction.accept(id,(details,failure)->{
+            if(!ACTIONS.containsKey(id))return; // folded again while loading
+            JSONObject shown=details;if(shown==null){shown=new JSONObject();try{shown.put("error",failure);}catch(JSONException ignored){}}
+            ACTIONS.put(id,shown);refresh(view);
+        });
+    }
+    /** Shows one message again after a tap in it. Its top stays where it is, so what unfolds goes below the tapped line. */
+    private void refresh(View view){
+        boolean inLive=view==liveText;View card=inLive?live:null;long key=LIVE;
+        if(!inLive)for(var entry:anchors.entrySet())if(view.getParent()==entry.getValue()){card=entry.getValue();key=entry.getKey();}
+        if(card!=null){follow=false;anchorKey=key;anchorOffset=edge()-topOf(card);}
+        if(inLive){if(lastStreaming!=null)renderLive(lastStreaming);}
+        else if(view.getTag() instanceof String source)render((TextView)view,narration(source));
+    }
+    private static String thoughts(String text){
         text=visualizeLinks(text);
         if(!text.contains("```thought"))return text;
         int total=0;for(int i=text.indexOf("```thought");i>=0;i=text.indexOf("```thought",i+10))total++;
@@ -132,7 +186,7 @@ final class ChatTimeline extends FrameLayout {
     ChatTimeline(Activity a,Ui ui){super(a);this.ui=ui;
         markdown=Markwon.builder(a).usePlugin(TablePlugin.create(a)).usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(a))
             .usePlugin(new AbstractMarkwonPlugin(){@Override public void configureTheme(MarkwonTheme.Builder b){b.linkColor(Ui.ACCENT).codeBackgroundColor(Ui.RAISED).codeBlockBackgroundColor(Ui.PANEL).blockQuoteColor(Ui.ACCENT).blockMargin(ui.dp(16)).headingBreakHeight(0);}
-                @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else if(link.startsWith(ACTION_LINK))openAction.accept(link.substring(ACTION_LINK.length()));else if(link.startsWith(THOUGHT_LINK)){String key=link.substring(THOUGHT_LINK.length());if(!EXPANDED.remove(key))EXPANDED.add(key);if(history!=null)render(history,lastStreaming,true);}else openFile.accept(link);}catch(Exception ignored){}});}}).build();
+                @Override public void configureConfiguration(MarkwonConfiguration.Builder b){b.linkResolver((view,link)->{try{var uri=android.net.Uri.parse(link);if("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))Ui.openInBrowser(a,uri);else if(link.startsWith(ACTION_LINK))toggleAction(view,link.substring(ACTION_LINK.length()));else if(link.startsWith(ACTION_WINDOW))openAction.accept(link.substring(ACTION_WINDOW.length()));else if(link.startsWith(ACTION_COPY)){var details=ACTIONS.get(link.substring(ACTION_COPY.length()));if(details!=null)ui.copy(details.optString("command"));}else if(link.startsWith(THOUGHT_LINK)){String key=link.substring(THOUGHT_LINK.length());if(!EXPANDED.remove(key))EXPANDED.add(key);refresh(view);}else openFile.accept(link);}catch(Exception ignored){}});}}).build();
         scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(64));scroll.setVerticalScrollBarEnabled(false);
         var all=ui.col();content=all;all.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)keepAnchor();});messages=ui.col();all.addView(messages);live=ui.col();var head=ui.label("CODEX · ПИШЕТ",11,Ui.ACCENT);head.setTypeface(Typeface.DEFAULT_BOLD);live.addView(head);ui.gap(live,12);liveText=body();live.addView(liveText);live.setVisibility(GONE);all.addView(live);scroll.addView(all);addView(scroll,new LayoutParams(-1,-1));
         end=ui.button("В конец ↓",this::toEnd);end.setElevation(ui.dp(6));var ep=new LayoutParams(-2,ui.dp(48),Gravity.BOTTOM|Gravity.RIGHT);ep.setMargins(0,0,ui.dp(16),ui.dp(8));addView(end,ep);end.setVisibility(GONE);
@@ -200,7 +254,7 @@ final class ChatTimeline extends FrameLayout {
     void reset(String id){liveWanted="";follow=true;anchorKey=Long.MIN_VALUE;session=id;start=-1;limit=100;lastLive="";rendered.clear();anchors.clear();userTitles.clear();messages.removeAllViews();live.setVisibility(GONE);}
     void render(JSONArray array,String streaming){render(array,streaming,true);}
     private String lastStreaming;
-    /** A tapped action line: shows the full command and its output. */
+    /** Shows the full command and its output in a sheet of its own. */
     Consumer<String> openAction=s->{};
     void render(JSONArray array,String streaming,boolean changed){history=array;lastStreaming=streaming;if(messages.getChildCount()==0)follow=true;else remember();int nextStart=Math.max(0,array.length()-limit);
         // Existing cards are immutable in normal operation; rebuild only on pagination/deletion.
@@ -209,7 +263,7 @@ final class ChatTimeline extends FrameLayout {
         if(rebuild){start=nextStart;rendered.clear();anchors.clear();for(var view:media.values())if(view.getParent() instanceof ViewGroup old)old.removeView(view);mediaAnchors.clear();userTitles.clear();messages.removeAllViews();if(start>0||more){messages.addView(ui.button("Загрузить предыдущие сообщения",()->{if(start>0){limit+=100;start=-1;render(history,lastLive,true);}else loadEarlier.run();}));ui.gap(messages,16);}}
         for(int i=start;i<array.length();i++){var m=array.optJSONObject(i);long key=m.optLong("sequence");if(rendered.containsKey(key))continue;rendered.put(key,m.toString());String role=m.optString("role"),text=m.optString("text");boolean user=role.equals("user"),assistant=role.equals("assistant");
             var card=ui.col();if(user){card.setBackground(ui.shape(Ui.PANEL,18));ui.pad(card,14,6);}var header=ui.row();var name=ui.label(user?"ВЫ":assistant?m.optString("provider","Codex").toUpperCase(Locale.ROOT):"СОБЫТИЕ",11,user?Ui.ACCENT:Ui.MUTED);name.setTypeface(Typeface.DEFAULT_BOLD);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.icon("copy","Копировать сообщение",()->ui.copy(withoutActions(text))),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));card.addView(header);
-            var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else render(t,narration(text));if(!assistant&&!user){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
+            var t=body();if(user)t.setText(IMAGE_LINK.matcher(text).replaceAll("").strip());else{t.setTag(text);render(t,narration(text));}if(!assistant&&!user){t.setMaxLines(3);t.setEllipsize(TextUtils.TruncateAt.END);t.setTextColor(Ui.MUTED);t.setOnClickListener(v->{var detail=ui.col();ui.pad(detail,16,12);var full=body();full.setTag(text);render(full,narration(text));var sc=new ScrollView(getContext());sc.addView(full);detail.addView(sc,new LinearLayout.LayoutParams(-1,-1));ui.sheet("Событие",detail);});}card.addView(t);images(card,visualizeLinks(text));ui.gap(card,user?14:4);messages.addView(card);anchors.put(key,card);if(user)userTitles.put(key,text.replace('\n',' '));ui.gap(messages,20);
         }
         if(!streaming.equals(lastLive)){lastLive=streaming;renderLive(streaming);}live.setVisibility(streaming.isEmpty()?GONE:VISIBLE);
         if(array.length()==0&&streaming.isEmpty()&&messages.getChildCount()==0){var empty=ui.col();ui.pad(empty,8,36);empty.addView(ui.title("Начнём с задачи"));ui.gap(empty,12);empty.addView(ui.label("Все действия выполняются на ноутбуке. Здесь — тот же разговор, очередь и результаты.",16,Ui.MUTED));messages.addView(empty);start=-1;}
