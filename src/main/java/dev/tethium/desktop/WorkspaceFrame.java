@@ -174,6 +174,7 @@ public final class WorkspaceFrame extends JFrame {
                 paintTreeBackground(this,g,WorkspaceFrame.this.selected,selectedProject,selectedFile);
                 super.paintComponent(g);
                 paintTreeIndicators(this,g);
+                if(getClientProperty("treeMove") instanceof TreeMove move)move.paint(this,g);
             }
             @Override public String getToolTipText(MouseEvent event){String resource=resourceTooltip(this,event);return resource==null?super.getToolTipText(event):resource;}
         };
@@ -261,9 +262,12 @@ public final class WorkspaceFrame extends JFrame {
     private static Font projectFont(JTree tree){return tree.getFont().deriveFont(Font.BOLD,Math.max(11f,tree.getFont().getSize2D()-1));}
     static boolean favoriteSelected(Node node,String session){return node.favoriteCopy&&(Objects.equals(session,node.directSession)||!node.project&&Objects.equals(session,node.id));}
     private int rightWidgetWidth(JsonNode project){return Math.min(96,projectWidgets.preferredWidth(project,"right",26));}
-    /** Drag and drop reorders mixed project/group siblings or sessions; nesting itself is changed explicitly from the menu. */
+    /** Drag and drop reorders siblings and moves projects between groups and the top level; nesting under a project or a session stays in the menu. */
     private void installReordering(JTree tree){
-        tree.setDragEnabled(true);tree.setDropMode(DropMode.INSERT);
+        // The place is painted by TreeMove: it knows where the row really lands, the stock line only where the pointer is.
+        UIManager.put("Tree.dropLineColor",new Color(0,0,0,0));
+        tree.setDragEnabled(true);tree.setDropMode(DropMode.ON_OR_INSERT);
+        tree.addPropertyChangeListener("dropLocation",e->{if(e.getNewValue()==null)tree.putClientProperty("treeMove",null);tree.repaint();});
         tree.setTransferHandler(new TransferHandler(){
             @Override public int getSourceActions(JComponent c){return MOVE;}
             @Override protected java.awt.datatransfer.Transferable createTransferable(JComponent c){
@@ -273,47 +277,25 @@ public final class WorkspaceFrame extends JFrame {
                 if(n.favoriteCopy){var parent=(DefaultMutableTreeNode)treeNode.getParent();if(parent==null||!(parent.getUserObject() instanceof Node p&&p.favoriteGroup))return null;return new java.awt.datatransfer.StringSelection("favorite:"+n.id);}
                 return new java.awt.datatransfer.StringSelection((n.group?"group:":n.project?"project:":"session:")+n.id);
             }
-            @Override public boolean canImport(TransferSupport support){return support.isDrop()&&reorderTarget(tree,support)!=null;}
+            @Override public boolean canImport(TransferSupport support){
+                if(!support.isDrop())return false;
+                var move=treeMove(tree,support);tree.putClientProperty("treeMove",move);tree.repaint();return move!=null;
+            }
             @Override public boolean importData(TransferSupport support){
-                var target=reorderTarget(tree,support);if(target==null)return false;
-                action(()->host.post(target[0],Json.object("ids",List.of(target[1].split(",")))));return true;
+                var move=treeMove(tree,support);if(move==null)return false;
+                action(()->{
+                    if(move.parentKind()!=null)host.post("/projects/"+move.project()+"/parent",Json.object("kind",move.parentKind(),"parentId",move.parentId()==null?"":move.parentId()));
+                    host.post(move.endpoint(),Json.object("ids",move.ids()));
+                });return true;
             }
         });
     }
-    /** Returns {endpoint, comma-separated ids in new order} for a drop, or null when the drop would change nesting. */
-    private static String[] reorderTarget(JTree tree,TransferHandler.TransferSupport support){
+    private static TreeMove treeMove(JTree tree,TransferHandler.TransferSupport support){
         String dragged;
         try{dragged=(String)support.getTransferable().getTransferData(java.awt.datatransfer.DataFlavor.stringFlavor);}catch(Exception e){return null;}
-        if(dragged==null||!dragged.contains(":"))return null;
-        String type=dragged.substring(0,dragged.indexOf(':'));boolean catalog=type.equals("project")||type.equals("group");String id=dragged.substring(dragged.indexOf(':')+1);
-        var drop=(JTree.DropLocation)support.getDropLocation();if(drop==null||drop.getPath()==null||drop.getChildIndex()<0)return null;
-        var parent=(DefaultMutableTreeNode)drop.getPath().getLastPathComponent();
-        if(type.equals("favorite")){
-            if(!(parent.getUserObject() instanceof Node group&&group.favoriteGroup))return null;
-            DefaultMutableTreeNode source=null;for(int i=0;i<parent.getChildCount();i++){var child=(DefaultMutableTreeNode)parent.getChildAt(i);if(child.getUserObject() instanceof Node n&&n.favoriteCopy&&n.project&&n.id.equals(id))source=child;}
-            if(source==null)return null;var children=new ArrayList<DefaultMutableTreeNode>();for(int i=0;i<parent.getChildCount();i++)children.add((DefaultMutableTreeNode)parent.getChildAt(i));
-            int from=children.indexOf(source),to=drop.getChildIndex();if(to>from)to--;children.remove(source);children.add(Math.min(to,children.size()),source);
-            var ids=new ArrayList<String>();for(var child:children)if(child.getUserObject() instanceof Node n&&n.favoriteCopy&&n.project)ids.add(n.id);
-            return new String[]{"/favorites/order",String.join(",",ids)};
-        }
-        DefaultMutableTreeNode source=null;
-        for(var e=((DefaultMutableTreeNode)tree.getModel().getRoot()).depthFirstEnumeration();e.hasMoreElements();){var n=(DefaultMutableTreeNode)e.nextElement();if(n.getUserObject() instanceof Node node&&!node.file&&!node.favoriteCopy&&!node.favoriteGroup&&node.id.equals(id)&&((type.equals("group")&&node.group)||(type.equals("project")&&node.project)||(type.equals("session")&&!node.group&&!node.project)))source=n;}
-        if(source==null||source.getParent()!=parent)return null; // only among the current siblings
-        var children=new ArrayList<DefaultMutableTreeNode>();for(int i=0;i<parent.getChildCount();i++)children.add((DefaultMutableTreeNode)parent.getChildAt(i));
-        int from=children.indexOf(source),to=drop.getChildIndex();if(to>from)to--;
-        children.remove(source);children.add(Math.min(to,children.size()),source);
-        var ids=new ArrayList<String>();
-        if(catalog){for(var c:children)if(c.getUserObject() instanceof Node n&&(n.project||n.group))ids.add((n.group?"group:":"project:")+n.id);return new String[]{"/project-tree/order",String.join(",",ids)};}
-        var projectNode=parent;while(projectNode!=null&&!(projectNode.getUserObject() instanceof Node n&&n.project))projectNode=(DefaultMutableTreeNode)projectNode.getParent();
-        if(projectNode==null)return null;
-        collectSessions(projectNode,parent,children,ids);
-        return new String[]{"/projects/"+((Node)projectNode.getUserObject()).id+"/sessions-order",String.join(",",ids)};
-    }
-    /** Pre-order walk of the project's sessions with one parent's children replaced by their new order. */
-    private static void collectSessions(DefaultMutableTreeNode node,DefaultMutableTreeNode reordered,List<DefaultMutableTreeNode> order,List<String> ids){
-        var children=new ArrayList<DefaultMutableTreeNode>();
-        if(node==reordered)children.addAll(order);else for(int i=0;i<node.getChildCount();i++)children.add((DefaultMutableTreeNode)node.getChildAt(i));
-        for(var child:children){if(!(child.getUserObject() instanceof Node n)||n.group||n.project)continue;if(!n.file)ids.add(n.id);collectSessions(child,reordered,order,ids);}
+        if(!(support.getDropLocation() instanceof JTree.DropLocation drop)||drop.getPath()==null)return null;
+        var row=tree.getPathBounds(drop.getPath());boolean lower=row!=null&&drop.getDropPoint().y>row.y+row.height/2;
+        return TreeMove.of((DefaultMutableTreeNode)tree.getModel().getRoot(),dragged,(DefaultMutableTreeNode)drop.getPath().getLastPathComponent(),drop.getChildIndex(),lower);
     }
     private static String escapeHtml(String text){return text==null?"":text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");}
     private static int resourceLeft(JTree tree){return tree.getInsets().left+2*treeIndent(tree)+Theme.UNIT+22+Theme.GAP;}
