@@ -1055,6 +1055,7 @@ public final class HostService implements AutoCloseable {
                         tool("session_message", "Send an informational message to another session in this project without starting a run.", "session_id", "text"),
                         tool("session_pause", "Pause another session of this project: its current run finishes, then no new runs start (queue, autonomy, schedule, delegations) until session_resume. Use for winding down lanes.", "session_id"),
                         tool("session_resume", "Resume a session you paused with session_pause. A pause the user set cannot be lifted this way.", "session_id"),
+                        tool("session_activate", "Bring a deactivated session of this project (active=false in session_list) back into use, so that it accepts work again. Use it when the task fits that session better than a new one. Work still in its queue starts at once unless the queue is paused; to give it a task, call session_delegate afterwards.", "session_id"),
                         tool("artifact_publish", "Publish HTML, Markdown, images, or a runnable build (JAR, EXE, or ZIP containing it). Remote clients can download builds and launch them on their computer. Paths are relative to your working directory or absolute.", "path", "title"),
                         tool("app_publish", "Publish a signed standalone APK from this project to the user's local Android app store. Reads package/version from the APK, verifies signing, freezes the build and updates .tethium-apps.json. Phones can install or update it in Apps. Keep the signing key and increase versionCode for automatic updates; same-version builds can be reinstalled manually. Does not install anything on a device. Path relative to the session directory or absolute; title can be empty to use the APK label.", "path", "title"),
                         Json.object("name","page_publish","description","Publish a page of this project on the web through Tethium's Cloudflare gateway at https://<gateway>/<project web name>/<name>/ (the project's web name is set by the user), reachable from any browser while this laptop is online. Every page needs an access key: keys and their grants are issued by the user in Tethium, not by sessions; a visitor opens the page once with ?key=<key> or sends Authorization: Bearer <key>. Give either path (a folder with index.html, or one file, inside the project; served read-only) or port (a local HTTP server, which gets requests at its root and the public prefix in X-Forwarded-Prefix; use relative links). The server must listen on 127.0.0.1 only: never bind 0.0.0.0 or a LAN address, never open firewall rules or forward router ports. Tethium carries all outside traffic over its own outbound connection and checks access keys before a request reaches the server. Republishing the same name keeps the link.",
@@ -1182,10 +1183,23 @@ public final class HostService implements AutoCloseable {
                         }
                         bump();
                     }
+                    case "session_activate" -> {
+                        String target = args.path("session_id").asText(); var recipient = store.get(target);
+                        if (!recipient.projectId().equals(source.projectId())) throw new IllegalArgumentException("Сессия другого проекта");
+                        if (store.trashedAt(target) != 0) throw new IllegalStateException("Сессия удалена в корзину; вернуть её может только пользователь");
+                        boolean changed = !recipient.active();
+                        if (changed) {
+                            store.setActive(target, true);
+                            store.appendSessionUpdate(target, sessionUpdateKey(caller, owner), "От «" + source.title() + "»:\nСессия снова активна.", "activate");
+                            schedule(target);
+                        }
+                        response = Json.object("active", true, "changed", changed, "queued", store.queued(target).size(), "queue_paused", store.queuePaused(target));
+                    }
                     case "session_delegate", "session_message" -> {
                         String target = args.path("session_id").asText();
                         if (!store.get(target).projectId().equals(source.projectId())) throw new IllegalArgumentException("Сессия другого проекта");
                         if (target.equals(caller)) throw new IllegalArgumentException("Используйте другую сессию");
+                        if (name.equals("session_delegate") && !store.acceptsWork(target)) throw new IllegalStateException("Сессия деактивирована; включите её через session_activate");
                         if (name.equals("session_delegate")) { response = Json.object("job_id", store.enqueue(target, caller, args.path("prompt").asText())); schedule(target); }
                         else { String text=args.path("text").asText();store.appendSessionUpdate(target,sessionUpdateKey(caller,owner),"От «" + source.title() + "»:\n" + text,text); response = Json.object("ok", true); }
                     }

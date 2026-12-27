@@ -25,6 +25,39 @@ class SessionPauseToolTest {
     }
     private static JsonNode session(HostClient c, String id) throws Exception { for (var s : c.get("/state").path("sessions")) if (s.path("id").asText().equals(id)) return s; throw new AssertionError(id); }
 
+    @Test void aDeactivatedSessionIsBroughtBackAndTakesWork() throws Exception {
+        var started = new LinkedBlockingQueue<Started>();
+        var adapter = new AgentAdapter() {
+            public Provider provider() { return Provider.CODEX; }
+            public Result run(Request request, Consumer<Event> events, Cancellation cancel) throws Exception {
+                var finish = new Semaphore(0); started.add(new Started(request, finish));
+                while (!cancel.isCancelled() && !finish.tryAcquire(10, TimeUnit.MILLISECONDS)) { }
+                return new Result("t", cancel.isCancelled() ? Status.CANCELLED : Status.COMPLETED, "ok");
+            }
+        };
+        Path other = java.nio.file.Files.createDirectory(root.resolve("other")), own = java.nio.file.Files.createDirectory(root.resolve("own"));
+        try (var host = new HostService(root, adapter); var c = new HostClient(host.descriptor())) {
+            String p = c.post("/projects", Json.object("path", own.toString())).path("id").asText(), q = c.post("/projects", Json.object("path", other.toString())).path("id").asText();
+            String coordinator = c.post("/sessions", Json.object("projectId", p, "title", "Координатор")).path("id").asText();
+            String lane = c.post("/sessions", Json.object("projectId", p, "title", "Линия")).path("id").asText();
+            String foreign = c.post("/sessions", Json.object("projectId", q, "title", "Чужая")).path("id").asText();
+            c.post("/sessions/" + lane + "/active", Json.object("active", false)); c.post("/sessions/" + foreign + "/active", Json.object("active", false));
+            c.post("/sessions/" + coordinator + "/run", Json.object("prompt", "coord")); var run = started.poll(5, TimeUnit.SECONDS).request();
+
+            var refused = call(run, "session_delegate", Json.object("session_id", lane, "prompt", "work"));
+            assertTrue(refused.path("isError").asBoolean() && refused.toString().contains("session_activate"), refused.toString());
+            var activated = call(run, "session_activate", Json.object("session_id", lane));
+            assertFalse(activated.path("isError").asBoolean(), activated.toString());
+            assertTrue(session(c, lane).path("active").asBoolean());
+            assertFalse(call(run, "session_delegate", Json.object("session_id", lane, "prompt", "work")).path("isError").asBoolean());
+            assertTrue(started.poll(5, TimeUnit.SECONDS).request().prompt().endsWith("work"));
+
+            assertTrue(call(run, "session_activate", Json.object("session_id", foreign)).path("isError").asBoolean());
+            assertFalse(session(c, foreign).path("active").asBoolean(), "another project's session stays as it was");
+            c.post("/sessions/" + lane + "/stop", Json.object()); c.post("/sessions/" + coordinator + "/stop", Json.object());
+        }
+    }
+
     @Test void pauseLetsTheRunFinishAndHoldsTheQueueUntilTheSameCoordinatorResumes() throws Exception {
         var started = new LinkedBlockingQueue<Started>();
         var adapter = new AgentAdapter() {
