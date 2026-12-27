@@ -339,7 +339,10 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
             });}
             @Override public void onBeforeClose(CefBrowser b){SwingUtilities.invokeLater(()->{
                 if(b.getUIComponent() instanceof com.jogamp.opengl.awt.GLCanvas canvas)try{canvas.destroy();}catch(RuntimeException error){System.err.println("Browser surface cleanup: "+error.getMessage());}
-                createdBrowsers.remove(b);closingBrowsers.remove(b);ownedClient.dispose();
+                createdBrowsers.remove(b);closingBrowsers.remove(b);
+                // JCEF's exit hook locks the application and then its clients; disposing a client locks them the other way round,
+                // and a window closed at that moment hung for good. Taking the application first keeps one order.
+                synchronized(app){ownedClient.dispose();}
                 if(closed){if(closingBrowsers.isEmpty()&&app!=null)app.dispose();}
                 else if(closingBrowsers.isEmpty()&&pendingBrowserOpen!=null){var next=pendingBrowserOpen;pendingBrowserOpen=null;next.run();}
             });}

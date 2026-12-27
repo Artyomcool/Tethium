@@ -95,6 +95,10 @@ function WaitExit($processId) {
     $process=Get-Process -Id $processId -ErrorAction SilentlyContinue
     if ($null -ne $process -and -not $process.WaitForExit(20000)) { throw ('Process did not exit gracefully: '+$processId) }
 }
+# The new window already has the drafts and the state: an old one that hangs while closing must not fail the update.
+function WaitReplacedWindow($processId) {
+    try { WaitExit $processId } catch { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue; WaitExit $processId }
+}
 function WaitHostExit($processId,$graceMilliseconds=60000) {
     $process=Get-Process -Id $processId -ErrorAction SilentlyContinue
     if ($null -eq $process -or $process.WaitForExit($graceMilliseconds)) { return }
@@ -197,7 +201,7 @@ try {
         $null=Api $newClient '/activate' @{handoff=$true}; $newClient=ClientReady $clientFile $true
         Start-Sleep -Milliseconds 500; $null=Api $newClient '/state'; $activated=$true
         try { $null=Api $oldClient '/close' @{} } catch {}
-        WaitExit $oldClient.pid
+        WaitReplacedWindow $oldClient.pid
     } else {
         # First migration from old builds: they flush drafts on a normal window close.
         $windows=@(Get-Process -Name Tethium -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $PreviousAppPath -and $_.Id -ne $newClient.pid })
