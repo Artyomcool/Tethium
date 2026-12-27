@@ -11,6 +11,9 @@ public final class ScrollProbe extends Activity {
     private ChatTimeline chat;private final JSONArray history=new JSONArray();private final StringBuilder live=new StringBuilder();private int tick,last=-1;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);chat=new ChatTimeline(this,new Ui(this));chat.reset("probe");setContentView(chat);
+        // --es image <file>: that image in a message and, with --ez full true, in the viewer.
+        String picture=getIntent().getStringExtra("image");
+        if(picture!=null){var file=new java.io.File(picture);chat.loadImage=(link,done)->done.accept(file);add(1,"assistant","Картинка: [картинка](a.gif)");chat.render(history,"",true);if(getIntent().getBooleanExtra("full",false))ImagePreview.show(this,new Ui(this),file);return;}
         for(int i=1;i<=12;i++)add(i,i%2==1?"user":"assistant","Сообщение "+i+". "+"Немного текста разговора. ".repeat(i%2==1?3:30));
         for(int i=0;i<25;i++)grow();
         chat.scroll.getViewTreeObserver().addOnDrawListener(()->{int y=chat.scroll.getScrollY();if(last>=0&&y<last-20)Log.i("ScrollProbe","JUMP BACK "+last+" -> "+y);last=y;});

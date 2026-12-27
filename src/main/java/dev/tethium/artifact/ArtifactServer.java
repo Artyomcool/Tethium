@@ -38,7 +38,8 @@ public final class ArtifactServer implements AutoCloseable {
             byte[] rendered = MarkdownPreview.supports(target) ? MarkdownPreview.render(target) : null;
             String contentType = (rendered != null || name.endsWith(".html") || name.endsWith(".htm")) ? "text/html; charset=utf-8" : name.endsWith(".js") ? "text/javascript; charset=utf-8"
                     : name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".json") ? "application/json"
-                    : name.endsWith(".svg") ? "image/svg+xml" : Files.probeContentType(target);
+                    : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".png") ? "image/png" : name.endsWith(".gif") ? "image/gif" : name.endsWith(".webp") ? "image/webp"
+                    : name.endsWith(".jpg") || name.endsWith(".jpeg") ? "image/jpeg" : name.endsWith(".bmp") ? "image/bmp" : Files.probeContentType(target);
             exchange.getResponseHeaders().set("Content-Type", contentType == null ? "application/octet-stream" : contentType);
             exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
             exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'");

@@ -53,7 +53,8 @@ public final class WorkspaceFrame extends JFrame {
     private final JComboBox<Artifact> artifacts = new JComboBox<>();
     private final JButton getBuild=Theme.button("Получить","Скачать опубликованный файл на этот компьютер",()->receiveBuild(false));
     private final JButton runBuild=Theme.button("Получить и запустить","Скачать сборку и запустить на этом компьютере",()->receiveBuild(true));
-    private final JButton expandPreview = Theme.button("", "На весь экран", this::toggleFullScreen);
+    private final JButton outsidePreview = Theme.button("В браузере", "Открыть то, что показано, во внешнем браузере (том, что выбран в системе)", this::openPreviewOutside);
+    private final JButton expandPreview =Theme.button("", "На весь экран", this::toggleFullScreen);
     private final JButton fitPreview = Theme.button("Вписать", "Показать изображение целиком", () -> viewer.fitImage());
     private final JButton actualPreview = Theme.button("1:1", "Исходный размер изображения", () -> viewer.actualImageSize());
     private JDialog fullScreenPreview;
@@ -491,9 +492,8 @@ public final class WorkspaceFrame extends JFrame {
         fitPreview.setIcon(Theme.icon("preview-fit")); actualPreview.setIcon(Theme.icon("preview-actual-size")); fitPreview.setVisible(false); actualPreview.setVisible(false); pvActions.add(fitPreview); pvActions.add(actualPreview);
         expandPreview.setIcon(Theme.previewIcon(true)); Theme.toolbar(expandPreview); expandPreview.setName("artifact.fullscreen"); expandPreview.getAccessibleContext().setAccessibleName("На весь экран"); pvActions.add(expandPreview); getBuild.setVisible(host.remote());runBuild.setVisible(false);pvActions.add(getBuild);pvActions.add(runBuild);
         var reload = Theme.iconButton("refresh", "Обновить результат", viewer::reload);
-        var outside = Theme.button("В браузере", "Открыть эту HTML-страницу во внешнем браузере (Chrome, если он браузер по умолчанию)", () -> { if (!viewer.openPageOutside()) JOptionPane.showMessageDialog(this, "Во внешнем браузере открываются HTML-страницы, показанные здесь.", "В браузере", JOptionPane.INFORMATION_MESSAGE); });
-        Theme.toolbar(outside); outside.setName("artifact.browser");
-        pvActions.add(outside);pvActions.add(pinPreview);pvActions.add(reload); pvActions.add(closePreview); previewBar.add(pvActions, BorderLayout.EAST);
+        Theme.toolbar(outsidePreview); outsidePreview.setName("artifact.browser"); outsidePreview.setEnabled(false);
+        pvActions.add(outsidePreview);pvActions.add(pinPreview);pvActions.add(reload); pvActions.add(closePreview); previewBar.add(pvActions, BorderLayout.EAST);
         preview.setMinimumSize(new Dimension(270, 0));
         preview.add(previewBar, BorderLayout.NORTH); preview.add(viewer);
         viewer.onExpand(this::enterFullScreen); viewer.onEscape(this::exitFullScreen);
@@ -1363,8 +1363,17 @@ public final class WorkspaceFrame extends JFrame {
         content.revalidate(); content.repaint();
         SwingUtilities.invokeLater(() -> { if (!disposed) { validate(); history.getViewport().doLayout(); chatNavigation.afterChange(position); } });
     }
+    /** Any shown page, document or image; a file of the laptop comes to the browser of a Remote computer through Tethium. */
+    private void openPreviewOutside(){
+        if(!(artifacts.getSelectedItem() instanceof Artifact a))return;
+        var panel=selectedPanel();
+        if(panel!=null&&panel.hasNonNull("url"))OpenOutside.browse(URI.create(panel.path("url").asText()),this::error);
+        else if(panel!=null)viewer.openOutside(Path.of(panel.path("entry").asText()),this::error);
+        else if(host instanceof dev.tethium.remote.RemoteClient remote&&!draftImages.getOrDefault(selected,List.of()).contains(a.path.toString())){String document=selectedFile;action(()->OpenOutside.browse(remote.previewOutside(a.path,document),this::error));}
+        else viewer.openOutside(a.path,this::error);
+    }
     private void loadArtifact() {
-        rememberPreview();updatePinButton();
+        rememberPreview();updatePinButton();outsidePreview.setEnabled(artifacts.getSelectedItem() instanceof Artifact shown&&!shown.path.toString().toLowerCase(Locale.ROOT).matches(".*\\.(jar|exe|zip)$")&&(selectedPanel()==null||!selectedPanel().hasNonNull("error")));
         if (artifacts.getSelectedItem() instanceof Artifact a) {
             artifacts.setToolTipText(a.title + " — " + a.path);
             var panel=selectedPanel();
@@ -1378,7 +1387,7 @@ public final class WorkspaceFrame extends JFrame {
             String filename=a.path.getFileName().toString().toLowerCase(Locale.ROOT);boolean runnable=filename.matches(".*\\.(jar|exe|zip)$");runBuild.setVisible(host.remote()&&runnable);getBuild.setVisible(host.remote());
             if(runnable&&host.remote())viewer.showNotice("Опубликованная сборка · "+a.path.getFileName()+"\nПолучите её или запустите на этом компьютере.");
             else if(host instanceof dev.tethium.remote.RemoteClient remote&&selectedFile!=null){String id=selectedFile;action(()->{var url=remote.previewDocument(id);SwingUtilities.invokeLater(()->{if(Objects.equals(selectedFile,id))viewer.openRemote(url);});});}
-            else if(host instanceof dev.tethium.remote.RemoteClient remote&&filename.matches(".*\\.(png|jpe?g|gif|bmp)$")&&!draftImages.getOrDefault(selected,List.of()).contains(a.path.toString())){String sid=selected;action(()->{var picture=remote.readImage(a.path,sid);SwingUtilities.invokeLater(()->{if(artifacts.getSelectedItem()!=a)return;if(picture==null)viewer.showNotice("Не удалось прочитать изображение");else viewer.showImage(picture);});});}
+            else if(host instanceof dev.tethium.remote.RemoteClient remote&&filename.matches(".*\\.(png|jpe?g|gif|bmp)$")&&!draftImages.getOrDefault(selected,List.of()).contains(a.path.toString())){String sid=selected;action(()->{var picture=ArtifactView.Picture.read(remote.readImageBytes(a.path,sid));SwingUtilities.invokeLater(()->{if(artifacts.getSelectedItem()!=a)return;if(picture==null)viewer.showNotice("Не удалось прочитать изображение");else viewer.showImage(picture);});});}
             else if(host instanceof dev.tethium.remote.RemoteClient remote&&!draftImages.getOrDefault(selected,List.of()).contains(a.path.toString())){action(()->{var url=remote.preview(a.path);SwingUtilities.invokeLater(()->{if(artifacts.getSelectedItem()==a)viewer.openRemote(url);});});}
             else viewer.open(a.path); expandPreview.setEnabled(!runnable);
             boolean image = !a.path.getFileName().toString().toLowerCase(Locale.ROOT).matches(".*\\.(html?|md|markdown|svg)$");

@@ -385,7 +385,8 @@ public final class MobileGateway implements AutoCloseable {
     }
     private Path thumbnail(Path source)throws Exception{
         String name=source.getFileName().toString().toLowerCase(Locale.ROOT);if(!name.matches(".*\\.(png|jpe?g|gif|webp)$"))return source;
-        long size=Files.size(source);var image=javax.imageio.ImageIO.read(source.toFile());if(image==null)return source;
+        // A small GIF is sent as it is: a JPEG of it would not move.
+        long size=Files.size(source);if(name.endsWith(".gif")&&size<=1_500_000)return source;var image=javax.imageio.ImageIO.read(source.toFile());if(image==null)return source;
         int width=image.getWidth(),height=image.getHeight();if(width<=320&&height<=320&&size<=48_000)return source;
         String key=sha((source.toRealPath()+":"+size+":"+Files.getLastModifiedTime(source).toMillis()).getBytes(StandardCharsets.UTF_8));Path folder=Files.createDirectories(data.resolve("thumbnails")),target=folder.resolve(key+".jpg");if(Files.isRegularFile(target))return target;
         double scale=Math.min(1d,320d/Math.max(width,height));int w=Math.max(1,(int)Math.round(width*scale)),h=Math.max(1,(int)Math.round(height*scale));

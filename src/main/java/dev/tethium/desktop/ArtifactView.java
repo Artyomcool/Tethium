@@ -33,10 +33,18 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     private Path current;
     private String shownSignature;
     private java.net.URI pendingUrl;
-    /** The page shown in the embedded browser, served by this machine while it is open; null for images and other views. */
-    private volatile java.net.URI pageUrl;
-    /** Opens the shown HTML page in the system browser (Chrome when it is the default). */
-    public boolean openPageOutside(){var url=pageUrl;if(url==null||browser==null)return false;OpenOutside.browse(url,null);return true;}
+    /** Folders whose files were opened in the system browser: served until this window closes, whatever the pane shows next. */
+    private final java.util.Map<Path,ArtifactServer> outside=new java.util.HashMap<>();
+    /** Opens a page, a document or an image in the system browser (Chrome when it is the default). */
+    public void openOutside(Path file,java.util.function.Consumer<Exception> failed){
+        Path path=file.toAbsolutePath().normalize();
+        Thread.ofVirtual().name("open-outside").start(()->{try{
+            if(!Files.isRegularFile(path))throw new java.io.IOException("Файл не найден: "+path);
+            ArtifactServer pages;
+            synchronized(outside){if(closed)return;pages=outside.get(path.getParent());if(pages==null){pages=new ArtifactServer(path.getParent());outside.put(path.getParent(),pages);}}
+            OpenOutside.browse(pages.uri(path.getFileName().toString()),failed);
+        }catch(Exception e){SwingUtilities.invokeLater(()->failed.accept(e));}});
+    }
     private volatile String allowedBase = "about:blank";
     private final java.util.Set<CefBrowser> createdBrowsers=new java.util.HashSet<>();
     private final java.util.Set<CefBrowser> closingBrowsers=new java.util.HashSet<>();
@@ -91,7 +99,17 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     private void detach(){if(attached()){removeAll();revalidate();repaint();}}
     public void showNotice(String text){clear();message(text);}
     /** An image fetched from the laptop, shown like a local one: no browser is needed for it. */
-    public void showImage(java.awt.image.BufferedImage image){if(closed)return;pageUrl=null;remoteUrl=null;current=null;shownSignature=null;cancelPending();dropDocument();generation.incrementAndGet();detach();imagePanel=new ImagePanel(image);removeAll();add(imagePanel);revalidate();repaint();}
+    public void showImage(Picture picture){if(closed)return;remoteUrl=null;current=null;shownSignature=null;cancelPending();dropDocument();generation.incrementAndGet();detach();imagePanel=new ImagePanel(picture);removeAll();add(imagePanel);revalidate();repaint();}
+    /** An image to show; moving is the animation of a GIF, null for a still one. */
+    public record Picture(BufferedImage image,Image moving){
+        /** Null when the format is not supported. */
+        public static Picture read(byte[] bytes)throws java.io.IOException{
+            var moving=GifImage.moving(bytes);if(moving==null){var image=ImageIO.read(new java.io.ByteArrayInputStream(bytes));return image==null?null:new Picture(image,null);}
+            // The first frame may cover only a part of the picture; the animation has its full size.
+            var first=new BufferedImage(moving.getWidth(null),moving.getHeight(null),BufferedImage.TYPE_INT_ARGB);var g=first.createGraphics();g.drawImage(moving,0,0,null);g.dispose();
+            return new Picture(first,moving);
+        }
+    }
     private static String signature(Path path){try{var attributes=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class);return path+"|"+attributes.size()+"|"+attributes.lastModifiedTime().toMillis();}catch(Exception e){return path+"|missing";}}
     /** Initializes Chromium and opens a blank page in the background so the first document appears without the startup cost. */
     public void warmUp(){
@@ -115,7 +133,6 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     }
     private void load(Path path) {
         if (closed) return;
-        pageUrl = null;
         boolean sameDocument=documentPanel!=null&&path.toString().equals(documentKey)&&showing(documentPanel);
         remoteUrl=null;cancelPending();if(!sameDocument)dropDocument(); current = path; shownSignature = signature(path); imagePanel = null; rendererRecoveries=0; long expected = generation.incrementAndGet();
         if (!sameDocument && (browser == null || !attached())) message("Открываем " + path.getFileName() + "…");
@@ -126,16 +143,17 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
                     // Markdown needs no browser: the page is drawn in Java, Chromium starts only if that fails.
                     var resources=new ArtifactServer(path.getParent());
                     if(showDocument(resources.uri(path.getFileName().toString()),expected,null,resources,path.toString()))return;
-                    try{showBrowser(resources.uri(path.getFileName().toString()),resources.baseUri().toString(),expected,resources);}catch(Exception error){resources.close();throw error;}
-                } else if (name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".svg")) {
+                    try{showBrowser(resources.uri(path.getFileName().toString()),resources.baseUri().toString(),expected,resources);}
+                    catch(Exception error){if(browserFailure!=null&&showDocument(resources.uri(path.getFileName().toString()),expected,browserFailure,resources,path.toString()))return;resources.close();throw error;}
+                } else if (name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".svg") || name.endsWith(".webp")) {
                     var resources=new ArtifactServer(path.getParent());
                     try{showBrowser(resources.uri(path.getFileName().toString()),resources.baseUri().toString(),expected,resources);}catch(Exception error){resources.close();throw error;}
                 } else {
-                    var image = ImageIO.read(path.toFile());
-                    if (image == null) throw new IllegalArgumentException("Этот формат пока не поддерживается");
+                    var picture = Picture.read(Files.readAllBytes(path));
+                    if (picture == null) throw new IllegalArgumentException("Этот формат пока не поддерживается");
                     SwingUtilities.invokeLater(() -> {
                         if (closed || generation.get() != expected) return;
-                        detach(); imagePanel = new ImagePanel(image); removeAll(); add(imagePanel); revalidate(); repaint();
+                        detach(); imagePanel = new ImagePanel(picture); removeAll(); add(imagePanel); revalidate(); repaint();
                     });
                 }
             } catch (Exception | Error e) { SwingUtilities.invokeLater(() -> { if (!closed && generation.get() == expected) { detach(); message("Не удалось открыть: " + e.getMessage()); } }); }
@@ -153,6 +171,8 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     private boolean showDocument(java.net.URI url,long expected,String note,ArtifactServer resources,String key){
         try{
             String html;try(var in=url.toURL().openStream()){html=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);}
+            // The Java renderer draws only the first frame of a GIF; a note means that the browser is not available.
+            if(note==null&&html.contains("data:image/gif"))return false;
             JComponent view;
             try{view=DocumentView.create(html,url,link->SwingUtilities.invokeLater(()->follow(link,url,resources)),Math.max(400,getWidth()));}
             // LinkageError included: a runtime without a module the renderer needs must fall back to the browser, not hang.
@@ -283,7 +303,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
                 pendingResources=null;
                 if(closed||generation.get()!=expected){if(resources!=null)resources.close();return;}
                 if(server!=null&&server!=resources){server.close();}
-                server = resources; allowedBase = allowed; pageUrl = url;
+                server = resources; allowedBase = allowed;
                 // A navigation issued before the native browser exists is dropped by JCEF; keep it until onAfterCreated.
                 if(browser==null)createBrowser(url);else if(!createdBrowsers.contains(browser))pendingUrl=url;else{pendingUrl=null;browser.loadURL(url.toString());}
                 attach();
@@ -382,7 +402,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
     public void actualImageSize() { if (imagePanel != null) imagePanel.actualSize(); }
     /** Forgets the current document but keeps the warm browser for the next one. */
     public void clear() {
-        current = null; shownSignature = null; pendingUrl = null; pageUrl = null; remoteUrl=null; imagePanel = null;cancelPending(); generation.incrementAndGet(); detach(); message("Изображения и HTML от агента");
+        current = null; shownSignature = null; pendingUrl = null; remoteUrl=null; imagePanel = null;cancelPending(); generation.incrementAndGet(); detach(); message("Изображения и HTML от агента");
     }
     private void disposeBrowser() {
         if (browser != null) {
@@ -396,15 +416,20 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
         if (server != null) { server.close(); server = null; }
     }
     private void detachComponent(CefBrowser old){if(getComponentCount()==1&&getComponent(0)==old.getUIComponent()){removeAll();revalidate();repaint();}}
-    @Override public void close() { closed = true; dropDocument(); KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("permanentFocusOwner", focusListener); generation.incrementAndGet();cancelPending(); disposeBrowser(); loader.shutdownNow(); if (app != null&&closingBrowsers.isEmpty()) app.dispose(); }
+    @Override public void close() { closed = true; synchronized(outside){outside.values().forEach(ArtifactServer::close);outside.clear();} dropDocument(); KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("permanentFocusOwner", focusListener); generation.incrementAndGet();cancelPending(); disposeBrowser(); loader.shutdownNow(); if (app != null&&closingBrowsers.isEmpty()) app.dispose(); }
     private final class ImagePanel extends JPanel {
         private final BufferedImage image;
+        private final Image moving;
+        /** The next frame; a hidden picture stops asking for them, and painting it again resumes the animation. */
+        @Override public boolean imageUpdate(Image source, int flags, int x, int y, int width, int height) {
+            return source != moving ? super.imageUpdate(source, flags, x, y, width, height) : isShowing() && super.imageUpdate(source, flags, x, y, width, height);
+        }
         private double zoom = 1, panX, panY;
         private Point dragStart;
         private double dragX, dragY;
         private boolean dragged;
-        ImagePanel(BufferedImage image) {
-            this.image = image; setName("artifact.image"); setFocusable(true); updateCursor();
+        ImagePanel(Picture picture) {
+            image = picture.image(); moving = picture.moving(); setName("artifact.image"); setFocusable(true); updateCursor();
             var mouse = new MouseAdapter() {
                 @Override public void mouseWheelMoved(MouseWheelEvent e) {
                     double next = Math.clamp(zoom * Math.pow(1.15, -e.getPreciseWheelRotation()), .1, 32);
@@ -456,7 +481,7 @@ public final class ArtifactView extends JPanel implements AutoCloseable {
             constrainPan(); double scale = fitScale() * zoom;
             int width = (int) (image.getWidth() * scale), height = (int) (image.getHeight() * scale);
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            graphics.drawImage(image, (int) ((getWidth() - width) / 2.0 + panX), (int) ((getHeight() - height) / 2.0 + panY), width, height, null); graphics.dispose();
+            graphics.drawImage(moving == null ? image : moving, (int) ((getWidth() - width) / 2.0 + panX), (int) ((getHeight() - height) / 2.0 + panY), width, height, moving == null ? null : this); graphics.dispose();
         }
     }
 }

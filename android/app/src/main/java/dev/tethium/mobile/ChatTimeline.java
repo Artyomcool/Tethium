@@ -290,6 +290,8 @@ final class ChatTimeline extends FrameLayout {
             var image=new ImageView(getContext());image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_START);image.setBackground(ui.shape(Ui.PANEL,12));image.setContentDescription(description);
             var params=new LinearLayout.LayoutParams(-1,ui.dp(120));params.topMargin=ui.dp(8);image.setLayoutParams(params);
             loadImage.accept(link,file->{
+                var moving=ImagePreview.moving(file);
+                if(moving!=null){image.setBackground(null);image.setImageDrawable(moving);image.setMaxHeight(ui.dp(320));image.setLayoutParams(new LinearLayout.LayoutParams(-1,-2){{topMargin=ui.dp(8);}});image.setOnClickListener(v->openImage.accept(link,file));return;}
                 var bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;android.graphics.BitmapFactory.decodeFile(file.toString(),bounds);
                 var options=new android.graphics.BitmapFactory.Options();options.inSampleSize=1;while(bounds.outWidth/options.inSampleSize>1400)options.inSampleSize*=2;
                 var bitmap=android.graphics.BitmapFactory.decodeFile(file.toString(),options);if(bitmap==null)return;
