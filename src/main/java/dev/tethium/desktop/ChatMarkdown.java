@@ -20,7 +20,7 @@ final class ChatMarkdown {
         String line = lines[spans.getFirst().getLineIndex()]; var number = NUMBER.matcher(line); int column = spans.getFirst().getColumnIndex();
         return column <= line.length() && number.find(column) ? Integer.parseInt(number.group(1)) : -1;
     }
-    private HtmlRenderer renderer(String text) { String[] lines = text.split("\r\n|\r|\n", -1); return HtmlRenderer.builder().extensions(extensions).escapeHtml(true).sanitizeUrls(true)
+    private HtmlRenderer renderer(String text, String lineBreak) { String[] lines = text.split("\r\n|\r|\n", -1); return HtmlRenderer.builder().softbreak(lineBreak).extensions(extensions).escapeHtml(true).sanitizeUrls(true)
             .attributeProviderFactory(context -> (node, tag, attributes) -> number(node, tag, attributes, lines)).urlSanitizer(new DefaultUrlSanitizer() {
                 @Override public String sanitizeLinkUrl(String url) {
                     // Markdown treats C:/ as a URI scheme. In this desktop chat it is a local file link.
@@ -34,9 +34,22 @@ final class ChatMarkdown {
 
     /** Thoughts of the live answer are shown muted when on, dropped when off; action lines are always muted. */
     static volatile boolean showThoughts = true;
-    String render(String text) {
+    /** What the person typed keeps its lines: Markdown would join them, and take the line after a quoted one into the quote. */
+    String typed(String text) { return render(endQuotes(text), "<br />\n"); }
+    private static String endQuotes(String text) {
+        var out = new StringBuilder(); String fence = null; boolean quoted = false;
+        for (String line : text.split("\r\n|\r|\n", -1)) {
+            String start = line.strip(); boolean quote = fence == null && start.startsWith(">");
+            if (quoted && !quote && !start.isEmpty()) out.append('\n');
+            if (!quote && (start.startsWith("```") || start.startsWith("~~~"))) { String mark = start.substring(0, 3); fence = fence == null ? mark : fence.equals(mark) ? null : fence; }
+            out.append(line).append('\n'); quoted = quote;
+        }
+        out.setLength(out.length() - 1); return out.toString();
+    }
+    String render(String text) { return render(text, "\n"); }
+    private String render(String text, String lineBreak) {
         text=visualizeLinks(text);
-        String html = renderer(text).render(parser.parse(text)).replaceAll("<img[^>]*>", "<em>[изображение — откройте в результатах]</em>");
+        String html = renderer(text, lineBreak).render(parser.parse(text)).replaceAll("<img[^>]*>", "<em>[изображение — откройте в результатах]</em>");
         // A run of actions arrives as one paragraph with hard breaks; each becomes its own muted line without a marker.
         html = html.replaceAll("(?s)<p>—\u2063 (.*?)</p>", "<p class='action'>$1</p>").replaceAll("<br />\\s*—\u2063 ", "</p>\n<p class='action'>");
         var thought = java.util.regex.Pattern.compile("(?s)<pre><code class=\"language-thought\">(.*?)</code></pre>").matcher(html);

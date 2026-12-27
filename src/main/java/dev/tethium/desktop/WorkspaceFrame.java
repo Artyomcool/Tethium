@@ -940,7 +940,7 @@ public final class WorkspaceFrame extends JFrame {
             if (message.path("provider").asText().equals("IMPORTED")) who += " · ИМПОРТ";
             html.append("<div class='").append(role.equals("user") ? "user" : "message").append("'");
             if (role.equals("user")) html.append(" id='").append(tasks.get(taskIndex++).anchor()).append("'");
-            html.append("><p class='label'>").append(who).append(ChatTime.label(message.path("timestamp").asLong())).append("</p>").append(markdown(message.path("text").asText())).append("</div>");
+            html.append("><p class='label'>").append(who).append(ChatTime.label(message.path("timestamp").asLong())).append("</p>").append(message.path("role").asText().equals("user")?markdown.typed(message.path("text").asText()):markdown(message.path("text").asText())).append("</div>");
         }
         String live = conversation.path("live").asText(); if (!live.isEmpty()) html.append("<div class='message'><p class='label'><span class='live'>"+executorTitle(sessions.getOrDefault(selected,Json.object()))+" · РАБОТАЕТ</span>"+ChatTime.label(conversation.path("liveTimestamp").asLong())+"</p>").append(markdown(live)).append("</div>");
         if (html.isEmpty()) html.append("<h2>Новая сессия</h2><p class='muted'>Опишите задачу. Агент увидит файлы проекта и соседние сессии.</p>");

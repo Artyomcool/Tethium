@@ -35,6 +35,13 @@ class ChatMarkdownTest {
         String html = new ChatMarkdown().render("Ответы:\n\n2. два\n3. три\n1. раз\n2. снова\n   1. внутри\n   5. ещё").replaceAll("\\s*\n\\s*", "");
         assertTrue(html.contains("<ol start=\"2\"><li>два</li><li>три</li><li value=\"1\">раз</li><li>снова<ol><li>внутри</li><li value=\"5\">ещё</li></ol></li></ol>"), html);
     }
+    @Test void whatThePersonTypedKeepsItsLinesAndAQuoteEndsWithItsLine() {
+        var markdown = new ChatMarkdown();
+        assertEquals("<blockquote>\n<p>похоже, это JByteVM</p>\n</blockquote>\n<p>не, это не оно<br />\nоно на другой машине</p>\n", markdown.typed("> похоже, это JByteVM\nне, это не оно\nоно на другой машине"));
+        assertEquals("<blockquote>\n<p>раз<br />\nдва</p>\n</blockquote>\n<p>ответ</p>\n", markdown.typed("> раз\r\n> два\r\n\r\nответ"));
+        assertTrue(markdown.typed("```\n> a\nb\n```").contains("&gt; a\nb\n"), "code stays as it was typed");
+        assertEquals("<p>одна\nстрока</p>\n", markdown.render("одна\nстрока"), "an agent's paragraph may be wrapped");
+    }
     @Test void messagesOfOtherSessionsAreFolded() {
         var markdown = new ChatMarkdown(); String text = "От «Линия <1>»:\n**Готово.** " + "слово ".repeat(80);
         String folded = markdown.peer("77", text, true, true);
