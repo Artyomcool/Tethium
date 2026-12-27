@@ -57,6 +57,11 @@ final class IdentityIcons {
         var own=id==null?null:PROJECT_ICONS.get(id);
         return own!=null&&own.icon!=null?own.icon:of(true,title,directory);
     }
+    /** A project may give its sessions icons too (.tethium/session-icons); they share the registry, as ids never repeat. */
+    static Icon ofSession(String id,String title,String directory) {
+        var own=id==null?null:PROJECT_ICONS.get(id);
+        return own!=null&&own.icon!=null?own.icon:of(false,title,directory);
+    }
     /** True when the host reports a different icon version than the one already loaded (or none while the host has one). */
     static boolean projectIconStale(String id,String version) {
         var own=PROJECT_ICONS.get(id);

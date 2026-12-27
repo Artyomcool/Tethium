@@ -52,6 +52,15 @@ class SessionPauseToolTest {
             assertFalse(call(run, "session_delegate", Json.object("session_id", lane, "prompt", "work")).path("isError").asBoolean());
             assertTrue(started.poll(5, TimeUnit.SECONDS).request().prompt().endsWith("work"));
 
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(100, 100, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", own.resolve("lane.png").toFile());
+            var icon = call(run, "session_icon", Json.object("session_id", lane, "image", "lane.png"));
+            assertFalse(icon.path("isError").asBoolean(), icon.toString());
+            for (var project : c.get("/state").path("projects")) if (project.path("id").asText().equals(p)) {
+                assertTrue(project.path("sessionIcons").path(lane).asText().startsWith("Линия.png:")); assertFalse(project.path("sessionIcons").has(coordinator));
+            }
+            assertEquals(64, javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(c.bytes("/session-icon.png?session=" + lane + "&size=64"))).getWidth());
+            assertTrue(call(run, "session_icon", Json.object("session_id", foreign, "image", "lane.png")).path("isError").asBoolean());
+
             assertTrue(call(run, "session_activate", Json.object("session_id", foreign)).path("isError").asBoolean());
             assertFalse(session(c, foreign).path("active").asBoolean(), "another project's session stays as it was");
             c.post("/sessions/" + lane + "/stop", Json.object()); c.post("/sessions/" + coordinator + "/stop", Json.object());

@@ -318,7 +318,7 @@ public final class WorkspaceFrame extends JFrame {
             Rectangle bounds=tree.getRowBounds(row);if(bounds==null||bounds.y>clip.y+clip.height)break;
             var path=tree.getPathForRow(row);var value=((DefaultMutableTreeNode)path.getLastPathComponent()).getUserObject();
             if(!(value instanceof Node n))continue;
-            var icon=n.favoriteGroup?IdentityIcons.named("group-favorites"):n.group?IdentityIcons.group(n.title):n.file?Theme.icon("attachment"):n.project?IdentityIcons.ofProject(n.id,n.title,n.path):IdentityIcons.of(false,n.title,n.path);int iconX=bounds.x+(n.project||n.group?Theme.UNIT/2:Theme.UNIT)+(22-icon.getIconWidth())/2,iconY=bounds.y+(bounds.height-icon.getIconHeight())/2;icon.paintIcon(tree,g,iconX,iconY);
+            var icon=n.favoriteGroup?IdentityIcons.named("group-favorites"):n.group?IdentityIcons.group(n.title):n.file?Theme.icon("attachment"):n.project?IdentityIcons.ofProject(n.id,n.title,n.path):IdentityIcons.ofSession(n.id,n.title,n.path);int iconX=bounds.x+(n.project||n.group?Theme.UNIT/2:Theme.UNIT)+(22-icon.getIconWidth())/2,iconY=bounds.y+(bounds.height-icon.getIconHeight())/2;icon.paintIcon(tree,g,iconX,iconY);
             if(n.file||n.group)continue;
             boolean favoriteBottom=n.project&&n.favoriteCopy&&projectWidgets.available(projects.get(n.id),"bottom");
             if(!n.project||!tree.isExpanded(path)&&!favoriteBottom)ResourceBars.paint(g,x,bounds.y+bounds.height,Math.max(0,right-x),ResourceBars.share(resourceUsage,machineUsage,resourceControl,n.id,n.project));
@@ -736,8 +736,12 @@ public final class WorkspaceFrame extends JFrame {
         runStatus.setGroupingAvailable(groupingAvailable);runStatus.setQueueEditing(queueEditingAvailable, pendingTake != null || grouping);
         projectGroups.clear();for(var group:state.path("projectGroups"))projectGroups.put(group.path("id").asText(),group);
         projects.clear(); for (var p : state.path("projects")) projects.put(p.path("id").asText(), p);
-        for (var p : state.path("projects")) { String pid = p.path("id").asText(), version = p.path("icon").asText();
-            if (IdentityIcons.beginProjectIconLoad(pid, version)) io.submit(() -> { try { var icon = host.bytes("/project-icon.png?project=" + pid + "&size=88"); if(IdentityIcons.registerProjectIcon(pid, version, icon))SwingUtilities.invokeLater(() -> { active.repaint(); inactive.repaint(); }); } catch (Exception e) { IdentityIcons.projectIconLoadFailed(pid,version); } }); }
+        for (var p : state.path("projects")) {
+            String pid = p.path("id").asText();loadIcon(pid,p.path("icon").asText(),"/project-icon.png?project=" + pid + "&size=88");
+        }
+        for (var s : state.path("sessions")) {
+            String sid=s.path("id").asText();var project=projects.get(s.path("projectId").asText());if(project!=null)loadIcon(sid,project.path("sessionIcons").path(sid).asText(""),"/session-icon.png?session="+sid+"&size=88");
+        }
         projectWidgets.update(projects.values(),host,io,()->SwingUtilities.invokeLater(()->{active.repaint();inactive.repaint();}));active.repaint();inactive.repaint();
         sessions.clear(); for (var s : state.path("sessions")) sessions.put(s.path("id").asText(), s);
         documents.clear();for(var d:state.path("files"))documents.put(d.path("id").asText(),d);
@@ -809,6 +813,12 @@ public final class WorkspaceFrame extends JFrame {
                     if (loaded.path("available").asBoolean()) catalogAttempt = System.currentTimeMillis() + 570_000;
                 }
             });
+        });
+    }
+    private void loadIcon(String id,String version,String path){
+        if(IdentityIcons.beginProjectIconLoad(id,version))io.submit(()->{
+            try{var icon=host.bytes(path);if(IdentityIcons.registerProjectIcon(id,version,icon))SwingUtilities.invokeLater(()->{active.repaint();inactive.repaint();});}
+            catch(Exception e){IdentityIcons.projectIconLoadFailed(id,version);}
         });
     }
     private void rebuildTrees(JsonNode state) {

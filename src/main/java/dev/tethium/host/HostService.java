@@ -239,6 +239,10 @@ public final class HostService implements AutoCloseable {
             var project=store.projects().stream().filter(p->p.id().equals(query(uri,"project"))).findFirst().orElseThrow();String requested=query(uri,"size");int size=requested==null?88:Integer.parseInt(requested);var png=ProjectIcons.read(Path.of(project.root()),size);
             if(png.bytes().length==0)throw new NoSuchElementException("Project icon not found");return new dev.tethium.mobile.MobileGateway.Asset(png.bytes(),"project-icon:"+png.version()+":"+size,"image/png");
         }
+        if(path.equals("/session-icon.png")){
+            var session=store.get(query(uri,"session"));String requested=query(uri,"size");int size=requested==null?88:Integer.parseInt(requested);var png=ProjectIcons.readSession(projectRoot(session.projectId()),session.id(),session.title(),size);
+            if(png.bytes().length==0)throw new NoSuchElementException("Session icon not found");return new dev.tethium.mobile.MobileGateway.Asset(png.bytes(),"session-icon:"+Integer.toHexString(png.version().hashCode())+":"+size,"image/png");
+        }
         if(path.equals("/project-widget.png")){
             var project=store.projects().stream().filter(p->p.id().equals(query(uri,"project"))).findFirst().orElseThrow();String slot=query(uri,"slot");if(!Set.of("bottom","right").contains(slot))throw new IllegalArgumentException("Unknown widget slot");Path root=Path.of(project.root());var metadata=projectWidgets.read(root).path(slot);byte[] png=projectWidgets.png(root,slot);
             if(png.length==0)throw new NoSuchElementException("Project widget not found");return new dev.tethium.mobile.MobileGateway.Asset(png,"project-widget:"+metadata.path("version").asText()+":"+slot,"image/png");
@@ -531,8 +535,15 @@ public final class HostService implements AutoCloseable {
     private Object snapshot(String selected,boolean window) throws Exception {
         var sessions = new ArrayList<JsonNode>();
         var projects = store.projects();
-        for (var project : projects) for (var session : store.list(project.id())) if(store.trashedAt(session.id())==0)sessions.add(sessionJson(session));
-        var parents=store.projectParents();var favorites=store.favoriteProjects();var favoriteSessions=store.favoriteSessions();var backlogWaiting=store.backlogWaiting();var collapsed=store.collapsedProjects();var projectValues=new ArrayList<JsonNode>();for(var p:projects){var parent=parents.get(p.id());projectValues.add(Json.object("backlog",backlogWaiting.getOrDefault(p.id(),0),"id",p.id(),"collapsed",collapsed.contains(p.id()),"favorite",favorites.contains(p.id()),"favoriteSessionId",favoriteSessions.getOrDefault(p.id(),"")/* not null: clients read a JSON null as the text "null" */,"parentKind",parent==null?"root":parent.kind(),"parentId",parent==null?null:parent.id(),"root",p.root(),"title",p.title(),"active",store.projectActive(p.id()),"crossProject",store.crossProject(p.id()),"icon",ProjectIcons.version(Path.of(p.root())),"panel",projectPanels.read(Path.of(p.root())),"widget",projectWidgets.read(Path.of(p.root()))));}
+        var sessionIcons = new HashMap<String,com.fasterxml.jackson.databind.node.ObjectNode>();
+        for (var project : projects) {
+            var icons=ProjectIcons.sessionFiles(Path.of(project.root()));var versions=Json.MAPPER.createObjectNode();sessionIcons.put(project.id(),versions);
+            for (var session : store.list(project.id())) if(store.trashedAt(session.id())==0){
+                sessions.add(sessionJson(session));
+                String version=ProjectIcons.sessionVersion(ProjectIcons.sessionFile(icons,session.id(),session.title()));if(!version.isEmpty())versions.put(session.id(),version);
+            }
+        }
+        var parents=store.projectParents();var favorites=store.favoriteProjects();var favoriteSessions=store.favoriteSessions();var backlogWaiting=store.backlogWaiting();var collapsed=store.collapsedProjects();var projectValues=new ArrayList<JsonNode>();for(var p:projects){var parent=parents.get(p.id());projectValues.add(Json.object("backlog",backlogWaiting.getOrDefault(p.id(),0),"id",p.id(),"collapsed",collapsed.contains(p.id()),"favorite",favorites.contains(p.id()),"favoriteSessionId",favoriteSessions.getOrDefault(p.id(),"")/* not null: clients read a JSON null as the text "null" */,"parentKind",parent==null?"root":parent.kind(),"parentId",parent==null?null:parent.id(),"root",p.root(),"title",p.title(),"active",store.projectActive(p.id()),"crossProject",store.crossProject(p.id()),"icon",ProjectIcons.version(Path.of(p.root())),"sessionIcons",sessionIcons.get(p.id()),"panel",projectPanels.read(Path.of(p.root())),"widget",projectWidgets.read(Path.of(p.root()))));}
         var groupValues=store.projectGroups().stream().map(g->Json.object("id",g.id(),"title",g.title(),"position",g.position(),"collapsed",g.collapsed())).toList();
         var result = Json.object("machineUsage",machineUsage(),"resources",resources.snapshot(),"reminders",reminderRows(),"files",store.projectFiles(),"resourceUsage",usage.sidebar(),"revision", revision.get(), "projectGroups",groupValues,"projectTreeOrder",store.projectTreeOrder(),"favoriteOrder",store.favoriteOrder(),"projects", projectValues, "sessions", sessions, "quota", quotaWithGuards(), "updating", draining, "queueEditing", true, "queueGrouping", true, "priorityInterrupt", true, "imageAttachments", true);
         if (selected != null && sessions.stream().anyMatch(s -> s.path("id").asText().equals(selected))) {
@@ -1066,6 +1077,7 @@ public final class HostService implements AutoCloseable {
                         Json.object("name","page_list","description","Pages this project has published, with their links.","inputSchema",Json.object("type","object","properties",Json.object(),"additionalProperties",false),"annotations",Json.object("readOnlyHint",true,"destructiveHint",false,"openWorldHint",false)),
                         tool("phone_service_publish", "Make a local service of this project reachable from its Android app through Tethium, with no port, firewall rule or typed address of its own. Writes .tethium/service.json and returns the client source for the app; Tethium on the phone handles pairing, address and tokens. Fields: name (lowercase letters, digits, hyphen), port (the service must listen on 127.0.0.1 only: never 0.0.0.0, a LAN address, firewall rules or forwarded ports), package (the Android package name).", "name", "port", "package"),
                         tool("session_rename", "Give your session a concise descriptive title.", "title"),
+                        tool("session_icon", "Set the icon a session of this project has in the sidebar, in Tethium Remote and on the phone. image: a PNG or JPEG (absolute path or relative to your working directory; square with a transparent background and a simple shape, it is shown at 22 px); empty removes the icon. session_id: empty means your own session. The picture is copied to .tethium/session-icons/<title>.png, so the project keeps it. Icons go by title: the part before the first colon counts (\"Lane 5\" serves \"Lane 5: any task\"), sessions with the same title share the icon, and after a rename it has to be set again. You can also put such files there yourself.", "session_id", "image"),
                         tool("session_directory", "Set this session's working directory for subsequent runs to an existing checkout in the same Git project. Use only when the user requested a worktree. Does not create worktrees.", "path")));
                 try{if(store.crossProject(store.get(caller).projectId())){
                     list.add(tool("cross_project_sessions","List the active sessions of other projects, for cross_project_delegate. Allowed for this project by the user."));
@@ -1119,6 +1131,12 @@ public final class HostService implements AutoCloseable {
                     case "phone_service_publish" -> response=dev.tethium.mobile.MobileGateway.publishService(projectRoot(source.projectId()),args.path("name").asText(),Integer.parseInt(args.path("port").asText().strip()),args.path("package").asText());
                     case "process_track" -> {resources.checkOwner(args.path("pid").asLong(),caller);response=store.claimProcess(caller,args.path("pid").asLong());}
                     case "session_rename" -> { store.rename(caller, args.path("title").asText()); response = Json.object("ok", true); }
+                    case "session_icon" -> {
+                        String target=args.path("session_id").asText("").strip(),image=args.path("image").asText("").strip();var session=target.isEmpty()?source:store.get(target);
+                        if(!session.projectId().equals(source.projectId()))throw new IllegalArgumentException("Сессия другого проекта");
+                        Path icon=ProjectIcons.setSession(projectRoot(source.projectId()),session.id(),session.title(),image.isEmpty()?null:source.directory().resolve(image).toRealPath());
+                        bump();response=Json.object("session",session.title(),"file",icon==null?"":icon.toString(),"removed",image.isEmpty()&&icon!=null);
+                    }
                     case "session_directory" -> {
                         Path target = source.directory().resolve(args.path("path").asText()).toRealPath();
                         var project = store.projects().stream().filter(p -> p.id().equals(source.projectId())).findFirst().orElseThrow();

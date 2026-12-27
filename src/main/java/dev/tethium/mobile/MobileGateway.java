@@ -435,7 +435,7 @@ public final class MobileGateway implements AutoCloseable {
             if(path.equals("/attachment.png")&&method.equals("POST")){byte[] bytes=e.getRequestBody().readNBytes(17_000_001);if(bytes.length>17_000_000)throw new IOException("Изображение слишком большое");var uploaded=upload(bytes);e.getResponseHeaders().set("X-Tethium-Attachment-Id",uploaded.path("id").asText());e.getResponseHeaders().set("X-Tethium-Width",uploaded.path("width").asText());e.getResponseHeaders().set("X-Tethium-Height",uploaded.path("height").asText());e.sendResponseHeaders(201,-1);return;}
             if(feed.files()!=null&&feed.files().binary(e))return;
             if(method.equals("GET")){
-                if(Set.of("/project-icon.png","/project-widget.png","/history-thumbnail.png").contains(path)){var asset=feed.asset(target);if(asset==null){e.sendResponseHeaders(404,-1);return;}cachedAsset(e,asset);return;}
+                if(Set.of("/project-icon.png","/session-icon.png","/project-widget.png","/history-thumbnail.png").contains(path)){var asset=feed.asset(target);if(asset==null){e.sendResponseHeaders(404,-1);return;}cachedAsset(e,asset);return;}
                 if(path.matches("/apps/[a-f0-9]{64}\\.apk")){Path apk=appCatalog.file(path.substring(6,70));e.getResponseHeaders().set("Content-Type","application/vnd.android.package-archive");e.sendResponseHeaders(200,Files.size(apk));Files.copy(apk,e.getResponseBody());return;}
                 if(path.equals("/update")){resource(e,"/mobile/release.json","application/json");return;}
                 if(path.equals("/apk")){resource(e,"/mobile/tethium.apk","application/vnd.android.package-archive");return;}

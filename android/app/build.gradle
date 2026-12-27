@@ -5,7 +5,7 @@ if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
 android {
     namespace 'dev.tethium.mobile'
     compileSdk 36
-    defaultConfig { applicationId 'dev.tethium.mobile'; minSdk 26; targetSdk 36; versionCode 86; versionName '0.7.53' }
+    defaultConfig { applicationId 'dev.tethium.mobile'; minSdk 26; targetSdk 36; versionCode 87; versionName '0.7.54' }
     signingConfigs { release { if (signingFile.exists()) { storeFile file(signing.storeFile); storePassword signing.password; keyAlias 'tethium'; keyPassword signing.password } } }
     buildTypes { debug { applicationIdSuffix '.probe' } // installs next to the real app, with probes of its own
         release { signingConfig signingConfigs.release; minifyEnabled false } }
