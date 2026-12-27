@@ -33,7 +33,10 @@ class RunActivityTest {
         var activity = new RunActivity(); activity.accept(new Event("connecting", "Claude", Json.object()));
         assertEquals("Ждём Claude", activity.accept(new Event("conversation", "id", Json.object())));
         assertEquals("Claude получил запрос, читает разговор и ещё не начал отвечать", activity.snapshot().path("detail").asText());
-        assertEquals("Обдумывает", activity.accept(new Event("thinking", "PRIVATE", Json.object()))); assertEquals("Claude думает", activity.snapshot().path("detail").asText());
+        var compaction = Json.object("params", Json.object("item", Json.object("type", "contextCompaction", "id", "c")));
+        assertEquals("Сжимает разговор", activity.accept(new Event("item/started", "", compaction))); assertTrue(activity.snapshot().path("detail").asText().startsWith("Claude сжимает разговор"));
+        assertEquals("Ждём Claude", activity.accept(new Event("item/completed", "", compaction))); assertEquals(0, activity.snapshot().path("completedActions").asInt());
+        assertEquals("Обдумывает", activity.accept(new Event("thinking","PRIVATE", Json.object()))); assertEquals("Claude думает", activity.snapshot().path("detail").asText());
         activity.accept(event("item/started", "one", "echo hello", null)); assertEquals("Команда: echo hello", activity.snapshot().path("detail").asText());
         activity.accept(event("item/completed", "one", "echo hello", 0)); assertEquals("Готово · Команда: echo hello — Claude решает, что делать дальше", activity.snapshot().path("detail").asText());
         assertNull(activity.accept(new Event("text", "\n\n", Json.object()))); activity.accept(new Event("text", "Да", Json.object())); assertEquals("Пишет ответ", activity.snapshot().path("detail").asText());

@@ -158,6 +158,16 @@ class AdapterProtocolTest {
             assertEquals(AgentAdapter.Status.COMPLETED, result.status()); assertEquals("Hello world\n\nLate answer", result.text());
         } finally { ClaudeAdapter.unreadWait = wait; }
     }
+    @Test void aMessageSentNowDuringACompactionLetsItFinish() throws Exception {
+        var cancel = new Cancellation(); var compaction = new ArrayList<AgentAdapter.Event>();
+        var result = new ClaudeAdapter(command("claude-compacting")).run(new AgentAdapter.Request(root, "hello", "claude-thread", null, null, null, Duration.ofSeconds(14)), e -> {
+            if (!e.raw().path("params").path("item").path("type").asText().equals("contextCompaction")) return;
+            compaction.add(e); if (e.type().equals("item/started")) assertTrue(cancel.steer(new Cancellation.Steer("alive?", List.of())));
+        }, cancel);
+        assertEquals(AgentAdapter.Status.COMPLETED, result.status()); assertEquals("Hello world\n\nHere", result.text());
+        assertEquals(List.of("item/started", "item/completed"), compaction.stream().map(AgentAdapter.Event::type).toList());
+        var params = compaction.getLast().raw().path("params"); assertTrue(params.path("completedAtMs").asLong() - params.path("startedAtMs").asLong() >= 250, "the time it took is known");
+    }
     @Test void claudeCommandItemsPreferTheModelsOwnDescription() {
         var item = ClaudeAdapter.toolItem(Json.object("id", "t1", "name", "Bash", "input", Json.object("command", "git status --short && git diff --stat", "description", "Show working tree status")));
         assertEquals("Show working tree status", item.path("command").asText());

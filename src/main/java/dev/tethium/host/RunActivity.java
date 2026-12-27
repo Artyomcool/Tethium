@@ -35,6 +35,11 @@ final class RunActivity {
         if (!event.type().equals("item/started") && !event.type().equals("item/completed")) return null;
         var item = event.raw().path("params").path("item");
         String type = item.path("type").asText(), id = item.path("id").asText();
+        if (type.equals("contextCompaction")) {
+            boolean begins = event.type().equals("item/started");
+            detail = begins ? executor + " сжимает разговор: он стал слишком длинным. Это занимает до нескольких минут, затем начнётся ответ" : executor + " сжал разговор и продолжает";
+            return begins ? "Сжимает разговор" : "Ждём " + executor;
+        }
         String label = label(item);
         if (label.isEmpty()) { if (!type.equals("reasoning") || !pending.isEmpty()) return null; detail = executor + (event.type().equals("item/started") ? " думает" : " решает, что делать дальше"); return "Обдумывает"; }
         if (event.type().equals("item/started")) {

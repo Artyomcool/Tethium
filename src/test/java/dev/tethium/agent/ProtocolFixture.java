@@ -81,8 +81,25 @@ public final class ProtocolFixture {
         if (mode.equals("claude-error")) {
             output(Json.object("type", "result", "subtype", "success", "is_error", true, "result", "Weekly limit reached", "session_id", session)); return;
         }
+        String unread = null;
+        if (mode.equals("claude-compacting")) {
+            // "Now" comes during a compaction: an interrupt here would throw the summary away.
+            output(Json.object("type", "system", "subtype", "status", "status", "compacting")); output(Json.object("type", "system", "subtype", "status", "status", "compacting"));
+            unread = Json.parse(input.readLine()).path("message").path("content").get(0).path("text").asText();
+            Thread.sleep(300); if (input.ready()) throw new AssertionError("Interrupted during the compaction: " + input.readLine());
+            output(Json.object("type", "system", "subtype", "status", "status", null, "compact_result", "success"));
+            output(Json.object("type", "system", "subtype", "compact_boundary")); output(Json.object("type", "system", "subtype", "status", "status", "requesting"));
+            Thread.sleep(300); if (input.ready()) throw new AssertionError("Interrupted before the first word: " + input.readLine());
+        }
         output(Json.object("type", "stream_event", "event", Json.object("type", "content_block_start", "index", 0, "content_block", Json.object("type", "text", "text", ""))));
         output(Json.object("type", "stream_event", "event", Json.object("type", "content_block_delta", "delta", Json.object("type", "text_delta", "text", "Hello world"))));
+        if (mode.equals("claude-compacting")) {
+            if (!Json.parse(input.readLine()).path("request").path("subtype").asText().equals("interrupt")) throw new AssertionError("The answer to the old message must make way now");
+            output(Json.object("type", "result", "subtype", "error_during_execution", "is_error", true, "num_turns", 1, "session_id", session));
+            output(Json.object("type", "user", "isReplay", true, "message", Json.object("role", "user", "content", List.of(Json.object("type", "text", "text", unread))), "session_id", session));
+            output(Json.object("type", "stream_event", "event", Json.object("type", "content_block_delta", "delta", Json.object("type", "text_delta", "text", "Here"))));
+            output(Json.object("type", "result", "subtype", "success", "is_error", false, "num_turns", 1, "result", "Here", "session_id", session)); return;
+        }
         if (mode.equals("claude-slow-steer")) {
             // "Now": the interrupted turn ends, the message is echoed, and the first word of its answer takes its time.
             String line, message = null; while ((line = input.readLine()) != null) {

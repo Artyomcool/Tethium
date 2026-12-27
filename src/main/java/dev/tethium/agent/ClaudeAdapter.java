@@ -80,6 +80,9 @@ public final class ClaudeAdapter implements AgentAdapter {
             // "Now" from the user: Claude Code takes a message sent mid-turn at its next tool boundary and echoes it back
             // (--replay-user-messages). Until every such message is echoed, a result does not end the run.
             var steered = new ArrayList<String>(); boolean[] closing = {false};
+            // While Claude reads or compacts the conversation there is nothing to interrupt but that work, and it would start from
+            // the beginning: in a long conversation every "now" cost minutes. The interrupt then waits for the first word.
+            boolean[] reading = {true}, interruptLater = {false};
             cancellation.onSteer(message -> {
                 synchronized (steered) {
                     if (closing[0] || !process.isAlive()) return false;
@@ -87,7 +90,8 @@ public final class ClaudeAdapter implements AgentAdapter {
                     // takes the message right away instead of after a long command finishes.
                     try {
                         steered.add(message.text()); process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(message.text(), message.images()))));
-                        process.send(Json.object("type", "control_request", "request_id", UUID.randomUUID().toString(), "request", Json.object("subtype", "interrupt")));
+                        if (reading[0]) interruptLater[0] = true;
+                        else process.send(Json.object("type", "control_request", "request_id", UUID.randomUUID().toString(), "request", Json.object("subtype", "interrupt")));
                         return true;
                     }
                     catch (Exception failed) { steered.remove(message.text()); return false; }
@@ -99,6 +103,7 @@ public final class ClaudeAdapter implements AgentAdapter {
                 catch (Exception ignored) { process.stop(); }
             });
             boolean announced = false, answered = false;
+            ObjectNode compaction = null; long compactionStarted = 0;
             var started = new HashMap<String, ObjectNode>();
             var thinking = new HashMap<Integer, String>();
             var usage = new long[4];
@@ -119,14 +124,34 @@ public final class ClaudeAdapter implements AgentAdapter {
                             String id = message.path("session_id").asText(conversation);
                             if (!announced || !id.equals(conversation)) { conversation = id; announced = true; events.accept(new Event("conversation", id, Json.object("session_id", id, "model", message.path("model").asText(null)))); }
                         } else if (subtype.equals("compact_boundary")) {
-                            long now = System.currentTimeMillis(); var item = Json.object("id", "compaction-" + UUID.randomUUID(), "type", "contextCompaction");
-                            events.accept(new Event("item/started", "", Json.object("method", "item/started", "params", Json.object("item", item, "startedAtMs", now))));
-                            events.accept(new Event("item/completed", "", Json.object("method", "item/completed", "params", Json.object("item", item, "startedAtMs", now, "completedAtMs", now))));
-                        } else if (!subtype.equals("status")) events.accept(new Event(type, subtype, message));
+                            long now = System.currentTimeMillis();
+                            if (compaction == null) {
+                                compaction = Json.object("id", "compaction-" + UUID.randomUUID(), "type", "contextCompaction"); compactionStarted = now;
+                                events.accept(new Event("item/started", "", Json.object("method", "item/started", "params", Json.object("item", compaction, "startedAtMs", now))));
+                            }
+                            events.accept(new Event("item/completed", "", Json.object("method", "item/completed", "params", Json.object("item", compaction, "startedAtMs", compactionStarted, "completedAtMs", now))));
+                            compaction = null;
+                        } else if (subtype.equals("status")) {
+                            // "compacting" is repeated while the summary is written; "requesting" is a request without its first word yet.
+                            String status = message.path("status").asText();
+                            if (status.equals("compacting") || status.equals("requesting")) synchronized (steered) { reading[0] = true; }
+                            if (status.equals("compacting") && compaction == null) {
+                                compaction = Json.object("id", "compaction-" + UUID.randomUUID(), "type", "contextCompaction"); compactionStarted = System.currentTimeMillis();
+                                events.accept(new Event("item/started", "", Json.object("method", "item/started", "params", Json.object("item", compaction, "startedAtMs", compactionStarted))));
+                            }
+                        } else events.accept(new Event(type, subtype, message));
                     }
                     case "stream_event" -> {
                         var event = message.path("event"); String kind = Json.text(event, "type");
                         answered = true;
+                        // Not at message_start: a message taken into this very request is echoed around it and must not be cut off.
+                        if (kind.startsWith("content_block")) {
+                            compaction = null; // a compaction that failed has no boundary
+                            synchronized (steered) {
+                                reading[0] = false;
+                                if (interruptLater[0]) { interruptLater[0] = false; if (!steered.isEmpty()) process.send(Json.object("type", "control_request", "request_id", UUID.randomUUID().toString(), "request", Json.object("subtype", "interrupt"))); }
+                            }
+                        }
                         if (kind.equals("content_block_delta") && event.path("delta").path("type").asText().equals("text_delta")) {
                             String chunk = Json.text(event.path("delta"), "text"); text.append(chunk); events.accept(new Event("text", chunk, message));
                             if (toolSinceText[0] && hookSettings != null) { toolSinceText[0] = false; NarrationHook.reset(hookDir, conversation); }
@@ -169,6 +194,7 @@ public final class ClaudeAdapter implements AgentAdapter {
                     case "control_request" -> process.send(control(message, request, cancellation, events));
                     case "control_response" -> { }
                     case "result" -> {
+                        synchronized (steered) { interruptLater[0] = false; } // the turn is over by itself: an unread message is next
                         boolean success = !message.path("is_error").asBoolean() && message.path("subtype").asText().equals("success");
                         if (success && message.path("num_turns").asInt(-1) == 0 && !answered && !cancellation.isCancelled()) {
                             // Resuming after an interrupted background task: Claude Code first closes that stale turn with an
