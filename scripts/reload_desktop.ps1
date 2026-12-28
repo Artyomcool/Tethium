@@ -79,6 +79,15 @@ function Host($app,$data,$label,$probe=$false) {
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     throw ('Host readiness timeout: '+$label)
 }
+# /health takes no locks and answers even in a deadlocked core; /state passes through all of them.
+# A core with a watchdog replaces itself meanwhile, so host.json is read again on every attempt.
+function RespondingCore {
+    $deadline=[DateTime]::Now.AddSeconds(75)
+    do {
+        try { $value=Get-Content -Raw -LiteralPath (Join-Path $DataPath 'host.json') | ConvertFrom-Json; $null=Api $value '/state'; return $value } catch { Start-Sleep -Seconds 1 }
+    } while ([DateTime]::Now -lt $deadline)
+    return $null
+}
 function ClientReady($descriptorFile,$visible=$false) {
     $deadline=[DateTime]::Now.AddSeconds(90)
     while ([DateTime]::Now -lt $deadline) {
@@ -162,6 +171,19 @@ try {
         $corePackage=Split-Path (Split-Path (Split-Path $coreProcess.Path))
         $coreApp=Join-Path $corePackage 'Tethium.exe'
         if (Test-Path -LiteralPath $coreApp) { $previousCorePath=$coreApp }
+    }
+    $responding=RespondingCore
+    if ($null -ne $responding) {
+        if ($responding.pid -ne $oldHost.pid) { $oldHost=$responding; $oldHealth=Api $oldHost '/health' }
+    } else {
+        # Without this no update could ever replace a stuck core: the candidate window waits for its state.
+        if ($oldHealth.workerProtocol -ne 1 -or -not $oldHealth.handoffReady) { throw 'The core is stuck and holds runs that would be lost with it' }
+        Status 'recovering-stuck-core' 'The core does not answer; restarting its own build. Independent workers continue.'
+        $oldHostClosed=$true; $draining=$true
+        if (-not $coreProcess.HasExited) { $coreProcess.Kill(); if (-not $coreProcess.WaitForExit(15000)) { throw 'The stuck core did not stop' } }
+        $oldHost=Host $previousCorePath $DataPath 'recovered-host'; $oldHostClosed=$false
+        $null=Api $oldHost '/updates/resume' @{}; $draining=$false
+        $oldHealth=Api $oldHost '/health'
     }
     Status 'preflight' 'Checking the candidate core against a consistent copy of the database.'
     $probeData=Join-Path $updateRoot 'probe'
@@ -276,6 +298,9 @@ try {
                 elseif ($health.draining -and $health.running -eq 0) { $null=Api $current '/updates/shutdown' @{}; WaitHostExit $current.pid }
             } catch {}
             $oldHost=Host $previousCorePath $DataPath 'rollback-host'
+        } else {
+            # The core may have replaced itself during the update.
+            try { $current=Get-Content -Raw -LiteralPath (Join-Path $DataPath 'host.json') | ConvertFrom-Json; if ($null -ne $oldHost -and $current.pid -ne $oldHost.pid) { $null=Api $current '/health'; $oldHost=$current } } catch {}
         }
         if ($draining) {
             if ($legacy) {

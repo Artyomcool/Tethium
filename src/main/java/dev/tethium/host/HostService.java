@@ -129,7 +129,7 @@ public final class HostService implements AutoCloseable {
         if(detachedEnabled)cpu=new CpuSampler(usage,()->{var roots=new ArrayList<CpuSampler.Root>();for(var entry:running.entrySet())try{var worker=entry.getValue().worker;if(worker!=null){var root=worker.cpuRoot(store.get(entry.getKey()).projectId());if(root!=null)roots.add(root);}}catch(Exception ignored){}try{for(var p:store.claimedProcesses())roots.add(new CpuSampler.Root(p.path("pid").asLong(),p.path("started").asLong(),new CpuSampler.Owner(p.path("session").asText(),p.path("project").asText())));}catch(Exception ignored){}return roots;},store,resources);
     }
     private String modelsForBacklog(String id){
-        try { var catalog=models.get(store.get(id).directory());String configured=catalog.path("configuredModel").asText("");if(!configured.isBlank())return configured;
+        try { var catalog=models.known(store.get(id).directory());if(catalog==null)return null;String configured=catalog.path("configuredModel").asText("");if(!configured.isBlank())return configured;
             for(var m:catalog.path("data"))if(m.path("isDefault").asBoolean())return m.path("model").asText(null);
         }catch(Exception ignored){}return null;
     }
@@ -150,6 +150,8 @@ public final class HostService implements AutoCloseable {
     public JsonNode descriptor() { return Json.object("port", server.getAddress().getPort(), "token", token, "version", VERSION, "protocol", BuildInfo.PROTOCOL, "build", BuildInfo.BUILD, "hostBuild", BuildInfo.HOST, "pid", ProcessHandle.current().pid()); }
     private JsonNode health() { return Json.object("version", VERSION, "protocol", BuildInfo.PROTOCOL, "build", BuildInfo.BUILD, "hostBuild", BuildInfo.HOST, "draining", draining, "running", running.size(), "restartProtocol",1,"resourceControlProtocol",1,"workerProtocol",dev.tethium.worker.WorkerJournal.PROTOCOL,"handoffReady",running.values().stream().noneMatch(r->r.inProcessStarted)); }
     public void onShutdown(Runnable action) { shutdown = action; }
+    /** The two locks every request and run passes through, in the order they are taken. */
+    List<Object> gates() { return List.of(this, store); }
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
             var auth = exchange.getRequestHeaders().getFirst("Authorization");
@@ -264,6 +266,8 @@ public final class HostService implements AutoCloseable {
     private final Object resetLock=new Object();
     private Object command(String path,JsonNode body)throws Exception{
         if(path.equals("/quota/reset")){synchronized(resetLock){return commandBody(path,body);}}
+        // Starting the updater touches nothing the lock guards, and it must work when the core is stuck.
+        if(path.equals("/updates/apply"))return commandBody(path,body);
         if(path.equals("/projects")||path.startsWith("/projects/")||path.equals("/project-groups")||path.startsWith("/project-groups/"))return commandBody(path,body);
         synchronized(this){return commandBody(path,body);}
     }

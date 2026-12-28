@@ -116,10 +116,11 @@ if (-not $Apply) {
             $base='http://127.0.0.1:'+$endpoint.port
             $health=Invoke-RestMethod -Uri ($base+'/health') -Headers $headers -TimeoutSec 5
         } catch { }
-        if ($health.resourceControlProtocol -ge 1) {
-            $launched=Invoke-RestMethod -Method Post -Uri ($base+'/updates/apply') -Headers $headers -ContentType 'application/json' -Body '{}' -TimeoutSec 10
-            $request.workerPid=$launched.pid
-        } else {
+        $launched=$null
+        # A stuck core answers /health but not this; the dispatcher is then started here. A second one exits at once.
+        if ($health.resourceControlProtocol -ge 1) { try { $launched=Invoke-RestMethod -Method Post -Uri ($base+'/updates/apply') -Headers $headers -ContentType 'application/json' -Body '{}' -TimeoutSec 10 } catch { } }
+        if ($null -ne $launched) { $request.workerPid=$launched.pid }
+        else {
             $process=LaunchHidden $request.coordinatorPath @('-Apply','-DataPath',$DataPath) (Join-Path $bundle 'coordinator'); $request.workerPid=$process.Id
         }
     }

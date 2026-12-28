@@ -15,6 +15,7 @@ import java.util.function.Supplier;
  * Work put off for better times: each project keeps a list, and the core starts a task once there is enough quota and free CPU.
  * Conditions are checked only at the start, a running task is never interrupted. Work a person gave a session comes first:
  * a task only starts in a session that is idle.
+ * Guarded by the store's own monitor, as an agent's tool call arrives already holding it (see CoreWatchdog on lock order).
  */
 final class Backlog {
     private static final int CPU_CHECKS=4; // A minute of checks: a short quiet moment is not free CPU.
@@ -28,7 +29,7 @@ final class Backlog {
     Backlog(SessionStore store,Supplier<JsonNode> quota,Supplier<JsonNode> machine,Predicate<String> busy,Runnable changed,Set<AgentAdapter.Provider> providers,java.util.function.Function<String,String> codexDefault){this.store=store;this.quota=quota;this.machine=machine;this.busy=busy;this.changed=changed;this.providers=Set.copyOf(providers);this.codexDefault=codexDefault;}
 
     /** The tasks of all projects with the reason each one waits, or of one project when given. */
-    synchronized JsonNode state(String project)throws Exception{
+    JsonNode state(String project)throws Exception{synchronized(store){
         var settings=store.backlogSettings();var tasks=store.backlog();long running=tasks.stream().filter(t->t.path("state").asText().equals("running")).count();
         var rows=new ArrayList<JsonNode>();
         for(var task:tasks){
@@ -44,34 +45,34 @@ final class Backlog {
             row.put("effectiveMinQuota",minQuota(task,settings));row.put("effectiveMinFreeCpu",minFreeCpu(task,settings));rows.add(row);
         }
         return Json.object("settings",settings,"running",running,"tasks",rows);
-    }
-    synchronized JsonNode add(JsonNode body,String source)throws Exception{
+    }}
+    JsonNode add(JsonNode body,String source)throws Exception{synchronized(store){
         String project=body.path("projectId").asText();boolean known=false;for(var p:store.projects())known|=p.id().equals(project);
         if(!known)throw new IllegalArgumentException("Нет такого проекта");
         var f=fields(body,project);
         var execution=executionFields(body,null);
         String id=store.transaction(()->{String added=store.backlogAdd(project,f.title,f.prompt,f.priority,f.minQuota,f.minFreeCpu,f.target,f.session,f.sessionTitle,source);store.backlogExecution(added,execution.autoSwitch,execution.provider,execution.model);return added;});
         changed.run();return Json.object("id",id,"title",f.title,"state","waiting");
-    }
-    synchronized JsonNode update(String id,JsonNode body)throws Exception{
+    }}
+    JsonNode update(String id,JsonNode body)throws Exception{synchronized(store){
         var task=task(id);if(task.path("state").asText().equals("running"))throw new IllegalStateException("Задача уже идёт");
         var f=fields(body,task.path("projectId").asText());
         var execution=executionFields(body,task);
         store.transaction(()->{store.backlogUpdate(id,f.title,f.prompt,f.priority,f.minQuota,f.minFreeCpu,f.target,f.session,f.sessionTitle);store.backlogExecution(id,execution.autoSwitch,execution.provider,execution.model);return null;});changed.run();return Json.object("ok",true);
-    }
-    synchronized JsonNode remove(String id)throws Exception{task(id);store.backlogRemove(id);changed.run();return Json.object("ok",true);}
-    synchronized JsonNode settings(JsonNode body)throws Exception{
+    }}
+    JsonNode remove(String id)throws Exception{synchronized(store){task(id);store.backlogRemove(id);changed.run();return Json.object("ok",true);}}
+    JsonNode settings(JsonNode body)throws Exception{synchronized(store){
         var old=store.backlogSettings();
         store.backlogSettings(Math.clamp(body.path("maxRunning").asInt(old.path("maxRunning").asInt()),1,32),percent(body,"minQuota",old.path("minQuota").asInt()),percent(body,"minFreeCpu",old.path("minFreeCpu").asInt()),body.path("paused").asBoolean(old.path("paused").asBoolean()));
         changed.run();return store.backlogSettings();
-    }
+    }}
     /** "Запустить сейчас": a person decided, so conditions and free places do not matter; the task joins the session's queue. Returns the session. */
-    synchronized String start(String id)throws Exception{
+    String start(String id)throws Exception{synchronized(store){
         var task=task(id);if(task.path("state").asText().equals("running"))throw new IllegalStateException("Задача уже идёт");
         return begin(task);
-    }
+    }}
     /** One check of the whole list; returns the sessions that got work. */
-    synchronized List<String> tick()throws Exception{
+    List<String> tick()throws Exception{synchronized(store){
         boolean touched=false;
         for(var task:store.backlog()){
             if(!task.path("state").asText().equals("running"))continue;
@@ -92,7 +93,7 @@ final class Backlog {
         }
         if(touched)changed.run();
         return started;
-    }
+    }}
     private String begin(JsonNode task)throws Exception{
         var decision=choose(task,store.backlogSettings());
         if(!providers.contains(decision.choice.provider()))throw new IllegalStateException("Исполнитель недоступен: "+decision.choice.label());
@@ -232,7 +233,7 @@ final class Backlog {
         var remove=Json.object("name","backlog_remove","description","Remove a task from this project's list, when the user asks for it or it is no longer needed.","inputSchema",Json.object("type","object","properties",Json.object("id",Json.object("type","string")),"required",List.of("id"),"additionalProperties",false));
         return List.of(add,list,remove);
     }
-    synchronized JsonNode addFromAgent(String caller,String project,JsonNode args)throws Exception{
+    JsonNode addFromAgent(String caller,String project,JsonNode args)throws Exception{synchronized(store){
         var body=Json.object("projectId",project,"title",args.path("title"),"prompt",args.path("prompt"),"priority",args.path("priority").asText("normal"));
         for(String key:List.of("autoSwitch","pinnedProvider","pinnedModel"))if(args.has(key))body.set(key,args.path(key));
         if(args.path("minQuotaPercent").isNumber())body.set("minQuota",args.path("minQuotaPercent"));
@@ -242,9 +243,9 @@ final class Backlog {
         else if(session.equals("new"))body.put("target","new");
         else{body.put("target","named");body.put("sessionTitle",session);}
         return add(body,caller);
-    }
-    synchronized JsonNode removeInProject(String project,String id)throws Exception{
+    }}
+    JsonNode removeInProject(String project,String id)throws Exception{synchronized(store){
         if(!task(id).path("projectId").asText().equals(project))throw new IllegalArgumentException("Задача из другого проекта");
         return remove(id);
-    }
+    }}
 }

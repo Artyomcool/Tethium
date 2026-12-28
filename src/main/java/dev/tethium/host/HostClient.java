@@ -49,7 +49,7 @@ public class HostClient implements AutoCloseable {
             try (var candidate = new HostClient(next)) { if (compatible(candidate.get("/health"))) descriptor = next; }
         } catch (Exception ignored) { }
     }
-    private static String absoluteClasspath() {
+    static String absoluteClasspath() {
         return String.join(File.pathSeparator, Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator))).map(p -> Path.of(p).toAbsolutePath().toString()).toList());
     }
     public JsonNode get(String path) throws Exception { return call(path, null); }
