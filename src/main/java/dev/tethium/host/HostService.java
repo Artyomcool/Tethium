@@ -614,11 +614,13 @@ public final class HostService implements AutoCloseable {
     private String historyVersion(String id)throws Exception{var live=running.get(id);return store.lastSequence(id)+"-"+store.messageRevision(id)+"-"+store.mediaRevision(id)+":"+(live==null?"done":System.identityHashCode(live)+":"+live.text.length());}
     /** With "open" (message numbers joined by dots, maybe none) messages of other sessions are folded: of the rest only the first piece is listed. */
     private JsonNode historyIndex(String id,boolean gallery,String open)throws Exception{
-        store.get(id);var entries=new ArrayList<JsonNode>(store.historyIndex(id));var live=running.get(id);
+        // Taken before the rows: a message arriving meanwhile then makes the client read again. Taken after them, the list claimed
+        // that message without having it, and the end of a reply stayed invisible until something else reloaded the page.
+        store.get(id);String version=historyVersion(id);var entries=new ArrayList<JsonNode>(store.historyIndex(id));var live=running.get(id);
         if(live!=null){String text;synchronized(live.text){text=live.text.toString();}for(var piece:text.isEmpty()?List.<int[]>of():dev.tethium.core.HistoryChunks.split(text,SessionStore.HISTORY_CHUNK))entries.add(Json.object("sequence",-1,"role","assistant","provider",live.provider==null?"CODEX":live.provider.name(),"offset",piece[0],"length",piece[1],"lines",10,"title","","timestamp",live.activity.snapshot().path("startedAt").asLong(),"live",true));}
         if(open!=null){var unfolded=Set.of(open.split("\\."));entries.removeIf(row->row.path("offset").asInt()>0&&row.path("role").asText().equals("session")&&!unfolded.contains(row.path("sequence").asText()));}
         entries.addAll(store.mediaHistory(id));entries.sort(Comparator.comparingLong((JsonNode row)->{long seq=row.has("anchor")?row.path("anchor").asLong():row.path("sequence").asLong();return seq==-1?Long.MAX_VALUE:seq;}).thenComparingInt(row->row.has("outputOffset")?row.path("outputOffset").asInt():row.path("offset").asInt()).thenComparingInt(row->row.path("kind").asText().equals("image")?1:0));
-        return Json.object("version",historyVersion(id),"entries",gallery?HistoryImages.group(entries):entries);
+        return Json.object("version",version,"entries",gallery?HistoryImages.group(entries):entries);
     }
     private JsonNode historyPage(String id,int first,int count,boolean gallery,String open)throws Exception{
         if(first<0||count<1||count>12)throw new IllegalArgumentException("History page must contain 1..12 chunks");
