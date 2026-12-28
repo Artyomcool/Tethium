@@ -209,6 +209,9 @@ public final class HostService implements AutoCloseable {
         return new dev.tethium.mobile.MobileGateway.Feed() {
             public dev.tethium.files.FileManager files(){return fileManager;}
             public boolean mentions(String session,Path file){try{return store.mentions(session,file);}catch(Exception e){return false;}}
+            public Scope scope(String id)throws Exception{var session=store.get(id);return new Scope(session.directory().toRealPath(),projectRoot(session.projectId()));}
+            public Path artifact(String session,String id)throws Exception{for(var value:store.artifacts(session))if(value.path("id").asText().equals(id))return Path.of(value.path("path").asText());return null;}
+            public Scope pinned(String id)throws Exception{for(var file:store.projectFiles())if(file.id().equals(id))return new Scope(Path.of(file.path()),projectRoot(file.projectId()));return null;}
             public long revision() { return revision.get(); }
             public void addListener(Runnable listener) { changeListeners.add(listener); }
             public void removeListener(Runnable listener) { changeListeners.remove(listener); }

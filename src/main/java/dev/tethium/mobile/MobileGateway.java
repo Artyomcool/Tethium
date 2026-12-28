@@ -27,6 +27,13 @@ public final class MobileGateway implements AutoCloseable {
         default dev.tethium.files.FileManager files(){return null;}
         /** Whether the session's conversation names this file: the agent linked it, so Remote may open it outside the project. */
         default boolean mentions(String session,Path file){return false;}
+        /** Where a session's file links are resolved: cheap, unlike a full state snapshot. */
+        record Scope(Path directory,Path project){}
+        default Scope scope(String session)throws Exception{throw new IllegalArgumentException("Сессия не найдена");}
+        /** The file of a published result, null when the session has no such result. */
+        default Path artifact(String session,String id)throws Exception{return null;}
+        /** A file pinned in a project: directory holds the file, project the root it must stay inside. Null when unknown. */
+        default Scope pinned(String id)throws Exception{return null;}
         long revision();
         void addListener(Runnable listener);
         void removeListener(Runnable listener);
@@ -43,6 +50,7 @@ public final class MobileGateway implements AutoCloseable {
     private static final int TAIL = 100;
     private final AppCatalog appCatalog = new AppCatalog();
     private final AdbInstaller adb;
+    private final PhoneImages images;
     private final PhoneServices services;
     private final UacBridge uac;
     private final Path data;
@@ -61,7 +69,7 @@ public final class MobileGateway implements AutoCloseable {
     private long expires;
     private volatile boolean closed;
     public MobileGateway(Path data, Feed feed, int linkPort, int httpPort) throws Exception {
-        this.data = Files.createDirectories(data.resolve("mobile")); this.feed = feed; adb = new AdbInstaller(this.data); services = new PhoneServices(this.data,()->feed.catalog().path("projects"));
+        this.data = Files.createDirectories(data.resolve("mobile")); this.feed = feed; adb = new AdbInstaller(this.data); images = new PhoneImages(this.data.resolve("thumbnails")); services = new PhoneServices(this.data,()->feed.catalog().path("projects"));
         uac=new UacBridge(()->{for(var l:List.copyOf(links))l.kick();});
         traffic=new TrafficLedger(this.data.resolve("traffic.json"));
         Path deviceFile=this.data.resolve("devices.json");
@@ -71,7 +79,7 @@ public final class MobileGateway implements AutoCloseable {
         try {http=HttpServer.create(new InetSocketAddress("0.0.0.0",httpPort),16);}
         catch(Exception e){link.close();workers.close();throw e;}
         http.setExecutor(workers);http.createContext("/",this::serve);http.start();
-        workers.execute(this::accept);
+        workers.execute(this::accept);workers.execute(images::prune);
         // A newer embedded phone app is pushed over adb shortly after the core starts; the store stays the fallback.
         if(adb.configured())workers.execute(()->{try{Thread.sleep(20_000);pushTethiumIfNewer();}catch(Exception ignored){}});
     }
@@ -332,34 +340,14 @@ public final class MobileGateway implements AutoCloseable {
         }
         if(path.equals("/service-token")&&post)return services.mint(body);
         if(path.equals("/artifact/download")&&post){
-            var snapshot=feed.get("/state?session="+URLEncoder.encode(body.path("session").asText(),StandardCharsets.UTF_8)+"&history=window");JsonNode artifact=null;for(var a:snapshot.path("conversation").path("artifacts"))if(a.path("id").asText().equals(body.path("artifact").asText()))artifact=a;
-            if(artifact==null)throw new IllegalArgumentException("Сборка не опубликована в этой сессии");Path file=Path.of(artifact.path("path").asText()).toRealPath();if(!Files.isRegularFile(file)||Files.size(file)>2_000_000_000L)throw new IllegalArgumentException("Нужен файл до 2 ГБ");
+            Path artifact=feed.artifact(body.path("session").asText(),body.path("artifact").asText());
+            if(artifact==null)throw new IllegalArgumentException("Сборка не опубликована в этой сессии");Path file=artifact.toRealPath();if(!Files.isRegularFile(file)||Files.size(file)>2_000_000_000L)throw new IllegalArgumentException("Нужен файл до 2 ГБ");
             String key=random();downloads.entrySet().removeIf(x->x.getValue().expires<System.currentTimeMillis());downloads.put(key,new Preview(file,System.currentTimeMillis()+3600_000));
             return Json.object("name",file.getFileName().toString(),"size",Files.size(file),"sha256",dev.tethium.remote.RemoteClient.sha(file),"path","/artifact/file/"+key);
         }
         if(path.equals("/preview")&&post){
-            var snapshot=feed.get("/state?session="+URLEncoder.encode(body.path("session").asText(),StandardCharsets.UTF_8)+"&history=window");
-            JsonNode artifact=null;for(var a:snapshot.path("conversation").path("artifacts"))if(a.path("id").asText().equals(body.path("artifact").asText()))artifact=a;
-            Path file;
-            if(body.hasNonNull("fileId")){
-                JsonNode document=null;for(var candidate:snapshot.path("files"))if(candidate.path("id").asText().equals(body.path("fileId").asText()))document=candidate;
-                if(document==null)throw new IllegalArgumentException("Закреплённый файл не найден");file=Path.of(document.path("path").asText()).toRealPath();
-                Path root=null;for(var project:snapshot.path("projects"))if(project.path("id").asText().equals(document.path("projectId").asText()))root=Path.of(project.path("root").asText()).toRealPath();
-                if(root==null||!file.startsWith(root)||!Files.isRegularFile(file))throw new IllegalArgumentException("Файл недоступен в проекте");
-            }else if(artifact!=null)file=Path.of(artifact.path("path").asText()).toRealPath();
-            else {
-                JsonNode session=null;for(var value:snapshot.path("sessions"))if(value.path("id").asText().equals(body.path("session").asText()))session=value;
-                if(session==null)throw new IllegalArgumentException("Сессия не найдена");
-                String link=body.path("file").asText();if(link.isBlank())throw new IllegalArgumentException("Результат не найден");
-                link=link.replaceFirst(":\\d+(?::\\d+)?$", "");
-                if(link.matches("^/[A-Za-z]:/.*"))link=link.substring(1);
-                Path rawPath=link.startsWith("file:")?Path.of(URI.create(link)):Path.of(URLDecoder.decode(link.replace("+","%2B"),StandardCharsets.UTF_8));
-                Path directory=Path.of(session.path("directory").asText()).toRealPath();file=directory.resolve(rawPath).normalize().toRealPath();
-                Path project=directory;for(var value:snapshot.path("projects"))if(value.path("id").asText().equals(session.path("projectId").asText()))project=Path.of(value.path("root").asText()).toRealPath();
-                if(!file.startsWith(project)&&!file.startsWith(directory)&&!ownedMedia(file,session.path("id").asText())&&!feed.mentions(session.path("id").asText(),file))throw new IllegalArgumentException("Файл вне проекта");
-                if(!file.getFileName().toString().toLowerCase(Locale.ROOT).matches(".*\\.(md|markdown|html?|svg|png|jpe?g|gif|webp)$"))throw new IllegalArgumentException("Этот формат не поддерживается в просмотре");
-            }
-            if(body.path("thumbnail").asBoolean())file=thumbnail(file);
+            Path file=viewable(body);
+            if(body.path("thumbnail").asBoolean())file=images.sized(file,file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".gif")?480:320);
             String key=random();
             previews.entrySet().removeIf(x->x.getValue().expires<System.currentTimeMillis());previews.put(key,new Preview(file.getParent(),System.currentTimeMillis()+3600_000));
             return Json.object("path","/preview/"+key+"/"+new URI(null,null,file.getFileName().toString(),null).toASCIIString());
@@ -383,15 +371,31 @@ public final class MobileGateway implements AutoCloseable {
         }
         throw new NoSuchElementException("Unknown endpoint");
     }
-    private Path thumbnail(Path source)throws Exception{
-        String name=source.getFileName().toString().toLowerCase(Locale.ROOT);if(!name.matches(".*\\.(png|jpe?g|gif|webp)$"))return source;
-        // A small GIF is sent as it is: a JPEG of it would not move.
-        long size=Files.size(source);if(name.endsWith(".gif")&&size<=1_500_000)return source;var image=javax.imageio.ImageIO.read(source.toFile());if(image==null)return source;
-        int width=image.getWidth(),height=image.getHeight();if(width<=320&&height<=320&&size<=48_000)return source;
-        String key=sha((source.toRealPath()+":"+size+":"+Files.getLastModifiedTime(source).toMillis()).getBytes(StandardCharsets.UTF_8));Path folder=Files.createDirectories(data.resolve("thumbnails")),target=folder.resolve(key+".jpg");if(Files.isRegularFile(target))return target;
-        double scale=Math.min(1d,320d/Math.max(width,height));int w=Math.max(1,(int)Math.round(width*scale)),h=Math.max(1,(int)Math.round(height*scale));
-        var thumb=new java.awt.image.BufferedImage(w,h,java.awt.image.BufferedImage.TYPE_INT_RGB);var graphics=thumb.createGraphics();try{graphics.setColor(new java.awt.Color(24,27,32));graphics.fillRect(0,0,w,h);graphics.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);graphics.drawImage(image,0,0,w,h,null);}finally{graphics.dispose();}
-        Path temp=Files.createTempFile(folder,"thumb-",".tmp");try{var writers=javax.imageio.ImageIO.getImageWritersByFormatName("jpeg");var writer=writers.next();try(var output=javax.imageio.ImageIO.createImageOutputStream(temp.toFile())){writer.setOutput(output);var params=writer.getDefaultWriteParam();params.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);params.setCompressionQuality(.68f);writer.write(null,new javax.imageio.IIOImage(thumb,null,null),params);}finally{writer.dispose();}Files.move(temp,target,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}finally{Files.deleteIfExists(temp);}return target;
+    /** The file a phone may look at: a pinned document (fileId), a published result (artifact) or a link from the conversation (file). */
+    private Path viewable(JsonNode body)throws Exception{
+        if(body.hasNonNull("fileId")){
+            var document=feed.pinned(body.path("fileId").asText());if(document==null)throw new IllegalArgumentException("Закреплённый файл не найден");
+            Path file=document.directory().toRealPath();if(!file.startsWith(document.project())||!Files.isRegularFile(file))throw new IllegalArgumentException("Файл недоступен в проекте");return file;
+        }
+        String session=body.path("session").asText(),id=body.path("artifact").asText();Path artifact=id.isBlank()?null:feed.artifact(session,id);if(artifact!=null)return artifact.toRealPath();
+        String link=body.path("file").asText();if(link.isBlank())throw new IllegalArgumentException("Результат не найден");
+        link=link.replaceFirst(":\\d+(?::\\d+)?$", "");
+        if(link.matches("^/[A-Za-z]:/.*"))link=link.substring(1);
+        Path rawPath=link.startsWith("file:")?Path.of(URI.create(link)):Path.of(URLDecoder.decode(link.replace("+","%2B"),StandardCharsets.UTF_8));
+        var scope=feed.scope(session);Path file=scope.directory().resolve(rawPath).normalize().toRealPath();
+        if(!file.startsWith(scope.project())&&!file.startsWith(scope.directory())&&!ownedMedia(file,session)&&!feed.mentions(session,file))throw new IllegalArgumentException("Файл вне проекта");
+        if(!file.getFileName().toString().toLowerCase(Locale.ROOT).matches(".*\\.(md|markdown|html?|svg|png|jpe?g|gif|webp)$"))throw new IllegalArgumentException("Этот формат не поддерживается в просмотре");
+        return file;
+    }
+    /** /image?session=…&artifact=…|file=…&size=N: one round trip for a picture; without size the original. The ETag lets the phone keep it. */
+    private void image(HttpExchange e)throws Exception{
+        var query=Json.object();for(String part:Objects.toString(e.getRequestURI().getRawQuery(),"").split("&")){int at=part.indexOf('=');if(at>0)query.put(part.substring(0,at),URLDecoder.decode(part.substring(at+1),StandardCharsets.UTF_8));}
+        Path source=viewable(query);if(!PhoneImages.supports(source)||!Files.isRegularFile(source))throw new IllegalArgumentException("Это не изображение");
+        int size=query.path("size").asInt(0);String etag="\""+PhoneImages.version(source)+":"+size+"\"";var headers=e.getResponseHeaders();headers.set("ETag",etag);headers.set("Cache-Control","private, max-age=0, must-revalidate");
+        if(etag.equals(e.getRequestHeaders().getFirst("If-None-Match"))){e.sendResponseHeaders(304,-1);return;}
+        Path file=images.sized(source,size);String name=file.getFileName().toString().toLowerCase(Locale.ROOT);
+        headers.set("Content-Type",name.endsWith(".png")?"image/png":name.endsWith(".gif")?"image/gif":name.endsWith(".webp")?"image/webp":"image/jpeg");
+        e.sendResponseHeaders(200,Files.size(file));Files.copy(file,e.getResponseBody());
     }
     private static boolean allowed(String path){return path.equals("/quota/guards")||path.equals("/quota/guards/remove")||path.matches("/project-groups/[a-zA-Z0-9-]+/(rename|collapsed|remove)")||path.equals("/project-groups")||path.equals("/project-tree/order")||path.equals("/favorites/order")||path.matches("/projects/[a-zA-Z0-9-]+/(collapsed|parent|favorite)")||path.matches("/reminders/[a-zA-Z0-9-]+/(snooze|done|remove)")||path.equals("/projects")||path.equals("/projects/order")||path.equals("/backlog")||path.equals("/backlog-settings")||path.matches("/backlog/[a-zA-Z0-9-]+/(update|remove|start)")||path.equals("/resources")||path.equals("/quota/refresh")||path.equals("/quota/reset")||path.equals("/claude/auth/login")||path.equals("/sessions")||path.equals("/answer")||path.matches("/projects/[a-zA-Z0-9-]+/(files|active|sessions-order)")||path.matches("/files/[a-zA-Z0-9-]+/(rename|remove)")||path.matches("/sessions/[a-zA-Z0-9-]+/(run|interrupt|stop|queue-pause|queue-resume|queue-remove|queue-move|queue-take|queue-merge|queue-split|active|rename|settings|seen|attention|favorite|quota-auto|autonomy|schedule|pinned-file|trash|restore|purge)");}
     private static int status(Exception e){return e instanceof SecurityException?401:e instanceof NoSuchElementException?404:400;}
@@ -436,6 +440,7 @@ public final class MobileGateway implements AutoCloseable {
             if(feed.files()!=null&&feed.files().binary(e))return;
             if(method.equals("GET")){
                 if(Set.of("/project-icon.png","/session-icon.png","/project-widget.png","/history-thumbnail.png").contains(path)){var asset=feed.asset(target);if(asset==null){e.sendResponseHeaders(404,-1);return;}cachedAsset(e,asset);return;}
+                if(path.equals("/image")){image(e);return;}
                 if(path.matches("/apps/[a-f0-9]{64}\\.apk")){Path apk=appCatalog.file(path.substring(6,70));e.getResponseHeaders().set("Content-Type","application/vnd.android.package-archive");e.sendResponseHeaders(200,Files.size(apk));Files.copy(apk,e.getResponseBody());return;}
                 if(path.equals("/update")){resource(e,"/mobile/release.json","application/json");return;}
                 if(path.equals("/apk")){resource(e,"/mobile/tethium.apk","application/vnd.android.package-archive");return;}

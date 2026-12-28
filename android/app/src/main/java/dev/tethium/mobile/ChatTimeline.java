@@ -262,8 +262,10 @@ final class ChatTimeline extends FrameLayout {
         end=ui.button("В конец ↓",this::toEnd);end.setElevation(ui.dp(6));var ep=new LayoutParams(-2,ui.dp(48),Gravity.BOTTOM|Gravity.RIGHT);ep.setMargins(0,0,ui.dp(16),ui.dp(8));addView(end,ep);end.setVisibility(GONE);
         scroll.setOnScrollChangeListener((v,x,y,ox,oy)->{if(!adjusting){if(y<oy&&finger)away=true;else if(y>oy&&bottom())away=false;}remember();end.setVisibility(follow?GONE:VISIBLE);String current="Запросы в разговоре";for(var e:anchors.entrySet())if(e.getValue().getTop()<=y+ui.dp(24)&&userTitles.containsKey(e.getKey()))current=userTitles.get(e.getKey());currentRequest.accept(current);if(bottom())atEnd.run();});
     }
-    BiConsumer<String,Consumer<File>> loadImage=(link,done)->{};
-    BiConsumer<String,File> openImage=(link,file)->{};
+    /** ready may run again with a newer picture; failed only when there is nothing to show. */
+    interface Images{void load(String link,Consumer<android.graphics.drawable.Drawable> ready,Runnable failed);}
+    Images loadImage=(link,ready,failed)->{};
+    Consumer<String> openImage=link->{};
     private static final Pattern IMAGE_LINK=Pattern.compile("!?\\[([^\\]]*)\\]\\(<?([^)>\\s]+\\.(?:png|jpe?g|gif|webp|bmp))>?\\)",Pattern.CASE_INSENSITIVE);
     /** Images a message links to are shown under its text; a tap opens them full screen. */
     private void images(LinearLayout card,String text){
@@ -289,16 +291,14 @@ final class ChatTimeline extends FrameLayout {
     private ImageView image(String link,String description){
             var image=new ImageView(getContext());image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_START);image.setBackground(ui.shape(Ui.PANEL,12));image.setContentDescription(description);
             var params=new LinearLayout.LayoutParams(-1,ui.dp(120));params.topMargin=ui.dp(8);image.setLayoutParams(params);
-            loadImage.accept(link,file->{
-                var moving=ImagePreview.moving(file);
-                if(moving!=null){image.setBackground(null);image.setImageDrawable(moving);image.setMaxHeight(ui.dp(320));image.setLayoutParams(new LinearLayout.LayoutParams(-1,-2){{topMargin=ui.dp(8);}});image.setOnClickListener(v->openImage.accept(link,file));return;}
-                var bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;android.graphics.BitmapFactory.decodeFile(file.toString(),bounds);
-                var options=new android.graphics.BitmapFactory.Options();options.inSampleSize=1;while(bounds.outWidth/options.inSampleSize>1400)options.inSampleSize*=2;
-                var bitmap=android.graphics.BitmapFactory.decodeFile(file.toString(),options);if(bitmap==null)return;
-                image.setBackground(null);image.setImageBitmap(bitmap);image.setMaxHeight(ui.dp(320));image.setLayoutParams(new LinearLayout.LayoutParams(-1,-2){{topMargin=ui.dp(8);}});
-                image.setOnClickListener(v->openImage.accept(link,file));
-            });
+            fill(image,link);
             return image;
+    }
+    private void fill(ImageView image,String link){
+        loadImage.load(link,picture->{
+            image.setBackground(null);image.setImageDrawable(picture);ImagePreview.play(picture);image.setMaxHeight(ui.dp(320));image.setLayoutParams(new LinearLayout.LayoutParams(-1,-2){{topMargin=ui.dp(8);}});
+            image.setOnClickListener(v->openImage.accept(link));
+        },()->image.setOnClickListener(v->{image.setOnClickListener(null);fill(image,link);}));
     }
     private TextView body(){var t=ui.label("",16,Ui.TEXT);t.setTextIsSelectable(true);t.setLineSpacing(ui.dp(5),1);
         // Selectable text takes taps for itself, so links are opened here; a long press still selects.

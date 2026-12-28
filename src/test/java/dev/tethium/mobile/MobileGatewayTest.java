@@ -233,6 +233,24 @@ class MobileGatewayTest {
             assertEquals(401,call(client,m,"/state",null,null).statusCode());assertEquals(200,client.send(HttpRequest.newBuilder(URI.create("http://localhost:"+m.httpPort()+"/")).GET().build(),HttpResponse.BodyHandlers.ofString()).statusCode());
         }
     }
+    @Test void imagesComeReducedOnceAndOriginalsStayExact()throws Exception{
+        Path project=Files.createDirectories(root.resolve("project")),shot=project.resolve("снимок 1.png"),outside=root.resolve("outside.png"),note=Files.writeString(project.resolve("note.md"),"text");
+        var picture=new java.awt.image.BufferedImage(3000,1500,java.awt.image.BufferedImage.TYPE_INT_RGB);var random=new Random(1);for(int y=0;y<1500;y+=4)for(int x=0;x<3000;x+=4)picture.setRGB(x,y,random.nextInt());
+        javax.imageio.ImageIO.write(picture,"png",shot.toFile());javax.imageio.ImageIO.write(picture,"png",outside.toFile());
+        try(var h=new HostService(root.resolve("data"),ADAPTER);var local=new HostClient(h.descriptor());var m=new MobileGateway(root.resolve("data"),h.feed(),0,0);var client=HttpClient.newHttpClient()){
+            String p=local.post("/projects",Json.object("path",project.toString())).path("id").asText(),s=local.post("/sessions",Json.object("projectId",p)).path("id").asText();
+            String artifact=local.post("/sessions/"+s+"/artifact",Json.object("path",shot.toString(),"title","shot")).path("id").asText();
+            String token=Json.parse(call(client,m,"/pair",Json.object("code",code(m)),null).body()).path("token").asText();
+            java.util.function.BiFunction<String,String,HttpResponse<byte[]>> get=(query,etag)->{try{var request=HttpRequest.newBuilder(URI.create("http://localhost:"+m.httpPort()+"/image?session="+s+"&"+query)).header("Authorization","Bearer "+token);if(etag!=null)request.header("If-None-Match",etag);return client.send(request.build(),HttpResponse.BodyHandlers.ofByteArray());}catch(Exception e){throw new RuntimeException(e);}};
+            var tile=get.apply("artifact="+artifact+"&size=320",null);assertEquals(200,tile.statusCode());assertEquals("image/jpeg",tile.headers().firstValue("Content-Type").orElseThrow());
+            var small=javax.imageio.ImageIO.read(new ByteArrayInputStream(tile.body()));assertEquals(320,small.getWidth());assertEquals(160,small.getHeight());
+            assertEquals(304,get.apply("artifact="+artifact+"&size=320",tile.headers().firstValue("ETag").orElseThrow()).statusCode());
+            var link="file="+java.net.URLEncoder.encode("снимок%201.png",java.nio.charset.StandardCharsets.UTF_8);assertEquals(1200,javax.imageio.ImageIO.read(new ByteArrayInputStream(get.apply(link+"&size=1200",null).body())).getWidth());
+            var original=get.apply(link,null);assertEquals("image/png",original.headers().firstValue("Content-Type").orElseThrow());assertArrayEquals(Files.readAllBytes(shot),original.body());
+            assertEquals(400,get.apply("file=../outside.png&size=320",null).statusCode());assertEquals(400,get.apply("file=note.md",null).statusCode());
+            assertEquals(401,call(client,m,"/image?session="+s+"&artifact="+artifact,null,null).statusCode());
+        }
+    }
     @Test void projectIconUsesARealEtagAndReturnsNoBodyWhenUnchanged()throws Exception{
         Path project=Files.createDirectories(root.resolve("project")),icon=project.resolve(".tethium/icon.png");Files.createDirectories(icon.getParent());javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(256,128,java.awt.image.BufferedImage.TYPE_INT_ARGB),"png",icon.toFile());Files.writeString(project.resolve(".tethium/widget-bottom.svg"),"<svg xmlns='http://www.w3.org/2000/svg' width='120' height='16'><text x='0' y='12'>37%</text></svg>");
         try(var h=new HostService(root.resolve("data"),ADAPTER);var local=new HostClient(h.descriptor());var m=new MobileGateway(root.resolve("data"),h.feed(),0,0);var client=HttpClient.newHttpClient()){

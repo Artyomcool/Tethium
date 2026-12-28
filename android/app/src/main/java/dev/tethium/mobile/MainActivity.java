@@ -62,12 +62,12 @@ public final class MainActivity extends Activity {
         public void online(boolean on,String error){main.post(()->{online=on;if(uac!=null)uac.online(on);if(status==null)return;if(on){if(pendingUrgent==null)status.setVisibility(View.GONE);if(connection!=null&&System.currentTimeMillis()-lastUpdate>300_000){lastUpdate=System.currentTimeMillis();checkUpdate(connection);}}else{String detail=error==null?"":error.replaceAll("\\s+"," ").strip();if(detail.length()>100)detail=detail.substring(0,100)+"…";status.setText(pendingUrgent==null?"Нет связи"+(detail.isEmpty()?"":" · "+detail)+" · повторяем":"Сообщение сохранено · отправим после подключения");status.setVisibility(View.VISIBLE);}});}
     };
 
-    @Override public void onCreate(Bundle state){super.onCreate(state);AppUpdates.schedule(this);Reminders.init(this);if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7034);ui=new Ui(this);identityIcons=new IdentityIcons(this);prefs=getSharedPreferences("tethium",MODE_PRIVATE);ChatTimeline.showThoughts=prefs.getBoolean("showThoughts",true);selected=prefs.getString("session","");pendingUrgent=prefs.getString("pendingUrgent",null);restoreConnection();if(connection==null)pairing();else workspace();consume(getIntent());
-        if(state!=null&&state.getString("viewingFile")!=null){var shown=new java.io.File(state.getString("viewingFile"));String link=state.getString("viewingLink");if(shown.isFile())main.post(()->viewImage(link,shown));}}
+    @Override public void onCreate(Bundle state){super.onCreate(state);pictures=new ImageStore(getCacheDir(),getResources(),main);AppUpdates.schedule(this);Reminders.init(this);if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},7034);ui=new Ui(this);identityIcons=new IdentityIcons(this);prefs=getSharedPreferences("tethium",MODE_PRIVATE);ChatTimeline.showThoughts=prefs.getBoolean("showThoughts",true);selected=prefs.getString("session","");pendingUrgent=prefs.getString("pendingUrgent",null);restoreConnection();if(connection==null)pairing();else workspace();consume(getIntent());
+        if(state!=null&&state.getStringArray("viewingKeys")!=null){var shown=new Viewing(state.getString("viewingSession",""),state.getStringArray("viewingKeys"),state.getStringArray("viewingTitles"));int index=state.getInt("viewingIndex");main.post(()->viewImages(shown,index));}}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);consume(intent);}
     @Override protected void onResume(){super.onResume();if(reminders!=null)Reminders.reschedule(this);AppUpdates.foreground=true;alive=true;main.removeCallbacks(updateTick);main.post(updateTick);if(connection!=null&&input!=null){connection.start(listener);watchCurrent(false);}}
     @Override protected void onPause(){AppUpdates.foreground=false;alive=false;main.removeCallbacks(updateTick);if(uac!=null)uac.online(false);if(connection!=null)connection.stop();saveDraft();super.onPause();}
-    @Override protected void onDestroy(){alive=false;main.removeCallbacksAndMessages(null);if(connection!=null)connection.close();io.shutdownNow();if(ui!=null)ui.close();super.onDestroy();}
+    @Override protected void onDestroy(){alive=false;main.removeCallbacksAndMessages(null);if(connection!=null)connection.close();io.shutdownNow();if(pictures!=null)pictures.close();if(ui!=null)ui.close();super.onDestroy();}
     private void restoreConnection(){try{if(!prefs.getString("token","").isEmpty())connection=Connection.from(this,null);}catch(Exception ignored){}}
     private int dp(int n){return ui.dp(n);}
     private LinearLayout column(){return ui.col();}
@@ -381,9 +381,12 @@ public final class MainActivity extends Activity {
     private void history(boolean searchMode){hideKeyboard();var content=ui.col();ui.pad(content,16,8);var search=ui.edit(searchMode?"Поиск по всем сообщениям":"Найти запрос");search.setSingleLine();content.addView(search);ui.gap(content,8);var list=ui.col();var sc=new ScrollView(this);sc.addView(list);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));var dialog=ui.sheet(searchMode?"Поиск в разговоре":"Запросы в разговоре",content);Runnable fill=()->{list.removeAllViews();String q=search.getText().toString().toLowerCase(Locale.ROOT);var all=array(conversation(),"messages");int count=0;for(int i=all.length()-1;i>=0;i--){var m=all.optJSONObject(i);String text=m.optString("text");if((!searchMode&&!m.optString("role").equals("user"))||!text.toLowerCase(Locale.ROOT).contains(q))continue;int found=text.toLowerCase(Locale.ROOT).indexOf(q);String excerpt=text.substring(Math.max(0,found-45),Math.min(text.length(),Math.max(0,found-45)+200)).replace('\n',' ');var item=button((m.optString("role").equals("user")?"Вы · ":ModelChoices.executor(m)+" · ")+excerpt,()->{dialog.dismiss();timeline.jump(m.optLong("sequence"));});item.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);item.setMaxLines(3);item.setEllipsize(TextUtils.TruncateAt.END);ui.pad(item,12,12);list.addView(item);ui.gap(list,8);if(++count==100)break;}if(count==0)list.addView(ui.label(q.isEmpty()?"Здесь появятся ваши запросы":"Ничего не найдено",15,Ui.MUTED));};fill.run();search.addTextChangedListener(watch(fill));}
     private String pinnedFile(){return session().optString("pinnedFile","");}
     private void openPinned(){String pinned=pinnedFile();if(pinned.isEmpty())return;previewFile(pinned);}
-    private void artifacts(){hideKeyboard();var content=ui.col();ui.pad(content,16,8);var sc=new ScrollView(this);var list=ui.col();sc.addView(list);content.addView(sc,new LinearLayout.LayoutParams(-1,-1));var items=array(conversation(),"artifacts");var dialog=ui.sheet("Результаты · "+items.length(),content);
-        String pinned=pinnedFile();if(!pinned.isEmpty()){var p=button("Закреплённый файл · "+pinned.substring(Math.max(pinned.lastIndexOf('/'),pinned.lastIndexOf('\\'))+1),()->{dialog.dismiss();openPinned();});p.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);p.setTextColor(Ui.ACCENT);list.addView(p);ui.gap(list,8);}
-        if(items.length()==0&&pinned.isEmpty())list.addView(ui.label("Изображения и HTML, опубликованные агентом, появятся здесь.",16,Ui.MUTED));for(int i=items.length()-1;i>=0;i--){var a=items.optJSONObject(i);var b=button(a.optString("title"),()->{dialog.dismiss();preview(a.optString("id"));});b.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);list.addView(b);ui.gap(list,8);}}
+    private void artifacts(){
+        hideKeyboard();String id=selected;var c=connection;
+        var gallery=new Gallery(ui,array(conversation(),"artifacts"),(item,ready,failed)->pictures.load(c,id,ImageStore.artifact(item.id()),ImageStore.TILE,false,file->ImageStore.bitmap(file,ImageStore.TILE*2),ready,failed));
+        var shown=new Viewing(id,gallery.images.stream().map(item->ImageStore.artifact(item.id())).toArray(String[]::new),gallery.images.stream().map(Gallery.Item::title).toArray(String[]::new));
+        gallery.show(pinnedFile(),this::openPinned,index->viewImages(shown,index),item->preview(item.id()));
+    }
     private void activityDetails(){var content=ui.col();ui.pad(content,20,16);var p=object(session(),"progress");content.addView(ui.label(p.optString("detail","Работа приостановлена. Сообщения сохранены в очереди."),16,Ui.TEXT));ui.gap(content,16);content.addView(ui.label("Выполнено действий: "+p.optInt("completedActions"),13,Ui.MUTED));var recent=array(p,"recent");for(int i=0;i<recent.length();i++){ui.gap(content,16);content.addView(ui.label(recent.optString(i),14,Ui.MUTED));}var sc=new ScrollView(this);sc.addView(content);var frame=ui.col();frame.addView(sc);ui.sheet("Текущая работа",frame);}
 
     private void modelSettings(){
@@ -446,7 +449,7 @@ public final class MainActivity extends Activity {
             main.post(()->{try{var items=new JSONArray(prefs.getString("attachments."+id,"[]"));items.put(uploaded);prefs.edit().putString("attachments."+id,items.toString()).apply();if(selected.equals(id)){draftAttachments=items;renderAttachments();}}catch(Exception e){error(e);}finally{uploading--;controls();}});
         }catch(Exception e){main.post(()->{uploading--;controls();});error(e);}finally{if(request!=null)request.disconnect();}});
     }
-    private void renderAttachments(){if(attachments==null)return;attachments.removeAllViews();if(draftAttachments.length()==0)return;var line=ui.row();ui.pad(line,8,8);for(int i=0;i<draftAttachments.length();i++){var item=draftAttachments.optJSONObject(i);String id=item.optString("id");var tile=ui.col();var image=new ImageView(this);var options=new BitmapFactory.Options();options.inSampleSize=8;image.setImageBitmap(BitmapFactory.decodeFile(new File(getFilesDir(),id+".png").toString(),options));image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setOnClickListener(v->viewImage(null,new File(getFilesDir(),id+".png")));image.setContentDescription("Вложенное изображение");tile.addView(image,new LinearLayout.LayoutParams(dp(64),dp(48)));tile.addView(ui.icon("close","Убрать изображение",()->{if(busy||pendingUrgent!=null)return;var rest=new JSONArray();for(int j=0;j<draftAttachments.length();j++)if(!id.equals(draftAttachments.optJSONObject(j).optString("id")))rest.put(draftAttachments.optJSONObject(j));draftAttachments=rest;saveDraft();renderAttachments();controls();}),new LinearLayout.LayoutParams(dp(64),dp(48)));line.addView(tile);}var sc=new HorizontalScrollView(this);sc.addView(line);attachments.addView(sc);}
+    private void renderAttachments(){if(attachments==null)return;attachments.removeAllViews();if(draftAttachments.length()==0)return;var line=ui.row();ui.pad(line,8,8);for(int i=0;i<draftAttachments.length();i++){var item=draftAttachments.optJSONObject(i);String id=item.optString("id");var tile=ui.col();var image=new ImageView(this);var options=new BitmapFactory.Options();options.inSampleSize=8;image.setImageBitmap(BitmapFactory.decodeFile(new File(getFilesDir(),id+".png").toString(),options));image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setOnClickListener(v->ImagePreview.local(this,ui,pictures,new File(getFilesDir(),id+".png")));image.setContentDescription("Вложенное изображение");tile.addView(image,new LinearLayout.LayoutParams(dp(64),dp(48)));tile.addView(ui.icon("close","Убрать изображение",()->{if(busy||pendingUrgent!=null)return;var rest=new JSONArray();for(int j=0;j<draftAttachments.length();j++)if(!id.equals(draftAttachments.optJSONObject(j).optString("id")))rest.put(draftAttachments.optJSONObject(j));draftAttachments=rest;saveDraft();renderAttachments();controls();}),new LinearLayout.LayoutParams(dp(64),dp(48)));line.addView(tile);}var sc=new HorizontalScrollView(this);sc.addView(line);attachments.addView(sc);}
 
     private void quota(){
         var content=ui.col();ui.pad(content,20,16);var machine=object(snapshot,"machineUsage");
@@ -560,31 +563,40 @@ public final class MainActivity extends Activity {
     private void editAutonomy(String id,JSONObject a){var edit=ui.edit("Какую задачу довести до завершения?");edit.setMinLines(3);edit.setText(a.optString("goal"));var dialog=new AlertDialog.Builder(this).setTitle("Автономная работа").setMessage("Агент продолжает цель между ответами. Stop ставит работу на паузу.").setView(ui.field(edit)).setNegativeButton("Отмена",null).setPositiveButton("Включить",null).create();dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String goal=edit.getText().toString().trim();if(goal.isEmpty()){edit.setError("Укажите цель");return;}commandFor(id,"autonomy",Connection.json("action","start","goal",goal,"resumeQueue",true));dialog.dismiss();}));dialog.show();}
     private View resourceBars(String id,boolean project){return new View(this){final android.graphics.Paint paint=new android.graphics.Paint();{setMinimumHeight(dp(6));setContentDescription("Доля токенов и CPU с последнего сброса");}protected void onDraw(android.graphics.Canvas canvas){super.onDraw(canvas);var usage=object(snapshot,"resourceUsage");var cpu=object(usage,"cpu");String group=project?"projects":"sessions";long tokens=object(usage,group).optLong(id),tokenTotal=usage.optLong("total"),nanos=object(cpu,group).optLong(id),cpuTotal=cpu.optLong("totalNanos");float tokenShare=tokenTotal==0?0:Math.min(1,(float)tokens/tokenTotal),cpuShare=cpuTotal==0?0:Math.min(1,(float)nanos/cpuTotal);paint.setColor(Ui.ACCENT);canvas.drawRect(0,0,getWidth()*tokenShare,dp(2),paint);paint.setColor(0xff9bcbb2);canvas.drawRect(0,dp(3),getWidth()*cpuShare,dp(5),paint);setTooltipText(String.format(Locale.getDefault(),"Токены: %,d · %.2f%%; CPU: %.1f с · %.2f%%",tokens,100*tokenShare,nanos/1e9,100*cpuShare));if(isAttachedToWindow())postInvalidateDelayed(2000);}};}
     private void quote(String text){if(input==null||!input.isEnabled())return;String quoted="> "+text.strip().replace("\n","\n> ");int pos=Math.max(0,input.getSelectionStart());input.getText().insert(pos,(pos>0?"\n\n":"")+quoted+"\n\n");input.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);}
-    private final Map<String,java.io.File> images=new java.util.concurrent.ConcurrentHashMap<>();
-    /** A linked image is fetched once per session and kept in the cache directory; nothing is shown when the laptop refuses it. */
-    private void loadImage(String link,java.util.function.Consumer<java.io.File> done){
-        fetchImage(link,connection!=null&&connection.remote(),false,done);
+    private ImageStore pictures;
+    /** A GIF plays at home whatever its size; away from home only a small one does until the image is opened. */
+    private int chatSize(String link){return connection!=null&&connection.remote()?ImageStore.CHAT_REMOTE:link.toLowerCase(Locale.ROOT).endsWith(".gif")?ImageStore.ORIGINAL:ImageStore.CHAT;}
+    private void loadImage(String link,java.util.function.Consumer<android.graphics.drawable.Drawable> ready,Runnable failed){
+        if(!ImageStore.isImage(link))return;
+        pictures.load(connection,selected,ImageStore.link(link),chatSize(link),false,file->pictures.drawable(file,ImageStore.CHAT+200),ready,failed);
     }
-    // Saving and sharing take the full original from the laptop; the preview shown at home may be a reduced copy.
-    private void openImage(String link,java.io.File preview){if(connection==null||!connection.remote()){viewImage(link,preview);return;}fetchImage(link,false,true,file->viewImage(link,file));}
-    /** The open viewer survives turning the screen: the activity is rebuilt and the same image is shown again. */
-    private String viewingLink;private java.io.File viewingFile;
-    private void viewImage(String link,java.io.File file){
-        viewingLink=link;viewingFile=file;
-        ImagePreview.show(this,ui,file,done->{if(connection==null||link==null)done.accept(file);else fetchImage(link,false,true,done);},()->{viewingLink=null;viewingFile=null;});
+    private void openImage(String link){viewImages(new Viewing(selected,new String[]{ImageStore.link(link)},new String[]{link.substring(Math.max(link.lastIndexOf('/'),link.lastIndexOf('\\'))+1)}),0);}
+    /** The open viewer survives turning the screen: the activity is rebuilt and the same images are shown again. */
+    private record Viewing(String session,String[] keys,String[] titles){}
+    private Viewing viewing;private int viewingIndex;
+    private void viewImages(Viewing shown,int first){
+        viewing=shown;
+        ImagePreview.show(this,ui,new ImagePreview.Pages(){
+            public int count(){return shown.keys.length;}
+            public String title(int index){return shown.titles[index];}
+            public Runnable load(int index,java.util.function.Consumer<android.graphics.drawable.Drawable> ready,Runnable failed){
+                String key=shown.keys[index];boolean[] sharp={false};
+                var small=pictures.kept(shown.session,key,new int[]{ImageStore.CHAT,ImageStore.CHAT_REMOTE,ImageStore.ORIGINAL,ImageStore.TILE},file->pictures.drawable(file,ImageStore.FULL),picture->{if(!sharp[0])ready.accept(picture);});
+                var full=pictures.load(connection,shown.session,key,ImageStore.FULL,true,file->pictures.drawable(file,3000),picture->{sharp[0]=true;ready.accept(picture);},failed);
+                // The neighbours are fetched ahead at home, where traffic costs nothing.
+                var ahead=new ArrayList<ImageStore.Request>();if(connection!=null&&!connection.remote())for(int next:new int[]{index-1,index+1})if(next>=0&&next<shown.keys.length)ahead.add(pictures.load(connection,shown.session,shown.keys[next],ImageStore.FULL,true,file->file,file->{},()->{}));
+                return()->{small.cancel();full.cancel();for(var request:ahead)request.cancel();};
+            }
+            public void original(int index,java.util.function.Consumer<File> ready){
+                boolean[] once={false};Toast.makeText(MainActivity.this,"Загружаем оригинал…",Toast.LENGTH_SHORT).show();
+                pictures.load(connection,shown.session,shown.keys[index],ImageStore.ORIGINAL,true,file->file,file->{if(!once[0]){once[0]=true;ready.accept(file);}},()->ready.accept(null));
+            }
+            public void shown(int index){viewingIndex=index;}
+            public void closed(){viewing=null;}
+        },first);
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(viewingFile!=null){out.putString("viewingFile",viewingFile.getPath());out.putString("viewingLink",viewingLink);}}
-    private void fetchImage(String link,boolean thumbnail,boolean approved,java.util.function.Consumer<java.io.File> done){
-        String id=selected,key=id+"|"+link+(thumbnail?"|thumb":"|full");var c=connection;var known=images.get(key);
-        if(known!=null&&known.isFile()){done.accept(known);return;}
-        io.execute(()->{try{
-            String path=c.request("/preview",Connection.json("session",id,"file",link,"thumbnail",thumbnail)).getString("path");
-            var file=new java.io.File(getCacheDir(),"image-"+Integer.toHexString(key.hashCode())+path.substring(path.lastIndexOf('.')));
-            var http=c.open(path);if(approved)http.setRequestProperty("X-Tethium-Approve-Large","true");try(var in=http.getInputStream();var out=new java.io.FileOutputStream(file)){if(http.getResponseCode()!=200)return;in.transferTo(out);}finally{http.disconnect();}
-            images.put(key,file);main.post(()->done.accept(file));
-        }catch(Exception e){android.util.Log.w("Tethium","image "+link,e);}});
-    }
-    private void previewFile(String link){loadPreview(Connection.json("session",selected,"file",link));}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(viewing!=null){out.putString("viewingSession",viewing.session);out.putStringArray("viewingKeys",viewing.keys);out.putStringArray("viewingTitles",viewing.titles);out.putInt("viewingIndex",viewingIndex);}}
+    private void previewFile(String link){if(ImageStore.isImage(link)){openImage(link);return;}loadPreview(Connection.json("session",selected,"file",link));}
     private void preview(String artifact){loadPreview(Connection.json("session",selected,"artifact",artifact));}
     private void loadPreview(JSONObject body){String id=selected;var c=connection;long version=screenVersion;ui.async("preview","Открываем результат…",io,()->c.request("/preview",body).getString("path"),path->{if(connection==c&&id.equals(selected)&&version==screenVersion)showPreview(path);});}
     // Preview isolation and APK verification are shared with the first release below.
