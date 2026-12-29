@@ -6,6 +6,20 @@ import java.awt.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatTranscriptTest {
+    @Test void typedLinesAreShownOnLinesOfTheirOwn() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                var text = new ChatTranscript();
+                text.setText(ChatTheme.page("<div class='user'>" + new ChatMarkdown().typed("почему\nкогда я пишу\nна разных строках") + "</div>"));
+                text.setSize(600, 400); text.setSize(600, text.getPreferredSize().height);
+                String shown = text.getDocument().getText(0, text.getDocument().getLength()); double previous = -1;
+                for (String line : new String[]{"почему", "когда", "на разных"}) {
+                    double y = text.modelToView2D(shown.indexOf(line)).getY();
+                    assertTrue(y > previous + 5, line + " at " + y + " after " + previous); previous = y;
+                }
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+    }
     @Test void codeAndUnbrokenPathsWrapWithoutClippingOrChangingCopiedText() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             try {

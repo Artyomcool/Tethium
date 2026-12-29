@@ -48,7 +48,8 @@ final class ChatTranscript extends JEditorPane {
                             }
                         };
                     }
-                    if (view instanceof InlineView) {
+                    // Swing's view of <br> is an InlineView too: replaced, it would no longer break the line.
+                    if (view instanceof InlineView && element.getAttributes().getAttribute(javax.swing.text.StyleConstants.NameAttribute) != HTML.Tag.BR) {
                         return new InlineView(element) {
                             @Override public float getMinimumSpan(int axis) {
                                 return axis == View.X_AXIS ? 0 : super.getMinimumSpan(axis);
