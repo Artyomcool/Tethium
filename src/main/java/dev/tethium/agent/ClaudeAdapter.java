@@ -36,7 +36,21 @@ public final class ClaudeAdapter implements AgentAdapter {
     @Override public Provider provider() { return Provider.CLAUDE; }
     @Override public List<String> executable() { return executable; }
 
+    /** Claude Code deletes its own transcripts after a month (cleanupPeriodDays), so a session left alone that long has nothing to resume. */
+    private static final class ConversationLost extends Exception { }
+    private static boolean lost(String text) { return text.contains("No conversation found with session ID"); }
     @Override public Result run(Request request, Consumer<Event> events, Cancellation cancellation) throws Exception {
+        try { return runTurn(request, events, cancellation); }
+        catch (ConversationLost gone) {
+            if (cancellation.isCancelled()) return new Result(request.conversationId(), Status.CANCELLED, "");
+            events.accept(new Event("system", "thread-reset", Json.object("reason", "Claude Code no longer has the conversation " + request.conversationId())));
+            String note = "\nTethium: your previous Claude conversation " + request.conversationId() + " no longer exists on this computer, so this is a new one with no memory of it. "
+                    + "Rebuild the picture from session_history of your own session and from your notes and files before acting.\n";
+            return runTurn(new Request(request.directory(), note + request.prompt(), null, request.model(), request.toolsUrl(), request.toolsToken(), request.timeout(),
+                    request.access(), request.requests(), request.reasoningEffort(), request.images()), events, cancellation);
+        }
+    }
+    private Result runTurn(Request request, Consumer<Event> events, Cancellation cancellation) throws Exception {
         events.accept(new Event("connecting", "Claude", Json.object()));
         boolean fullAccess = "danger-full-access".equals(request.access());
         var command = new ArrayList<>(executable);
@@ -76,7 +90,13 @@ public final class ClaudeAdapter implements AgentAdapter {
         try (var process = new JsonProcess(command, request.directory(), environment)) {
             cancellation.onCancel(process::stop);
             if (cancellation.isCancelled()) return new Result(request.conversationId(), Status.CANCELLED, "");
-            process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(request.prompt(), request.images()))));
+            try { process.send(Json.object("type", "user", "message", Json.object("role", "user", "content", content(request.prompt(), request.images())))); }
+            catch (java.io.IOException closed) {
+                // It may leave before reading the prompt at all; the reason is on its stderr a moment later.
+                for (int i = 0; request.conversationId() != null && i < 20 && !lost(process.diagnostic()); i++) Thread.sleep(100);
+                if (request.conversationId() != null && lost(process.diagnostic())) throw new ConversationLost();
+                throw closed;
+            }
             // "Now" from the user: Claude Code takes a message sent mid-turn at its next tool boundary and echoes it back
             // (--replay-user-messages). Until every such message is echoed, a result does not end the run.
             var steered = new ArrayList<String>(); boolean[] closing = {false};
@@ -201,6 +221,7 @@ public final class ClaudeAdapter implements AgentAdapter {
                             // empty result and only then answers our prompt. Ending the run here would answer nothing at all.
                             stale[0] = message; continue;
                         }
+                        if (!success && !answered && request.conversationId() != null && (lost(message.toString()) || lost(process.diagnostic()))) throw new ConversationLost();
                         // A turn closed by our own interrupt for "now" (or any turn ending while such a message is unread) is not the end:
                         // the same process answers the message next. Its "interrupted" error is not part of the answer.
                         if (!cancellation.isCancelled()) {
@@ -227,6 +248,8 @@ public final class ClaudeAdapter implements AgentAdapter {
                 // The process left after the empty turn without answering: report that turn as before instead of an error.
                 events.accept(new Event("finished", "completed", stale[0])); return new Result(conversation, Status.COMPLETED, text.toString());
             }
+            // The same end without any result: the message of JsonProcess carries the stderr.
+            if (request.conversationId() != null && text.isEmpty() && failure instanceof java.io.IOException && lost(String.valueOf(failure.getMessage()))) throw new ConversationLost();
             throw failure;
         } finally {
             if (configFile != null) Files.deleteIfExists(configFile);

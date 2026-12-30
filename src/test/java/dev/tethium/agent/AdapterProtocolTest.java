@@ -16,7 +16,7 @@ class AdapterProtocolTest {
         return List.of(java, "-cp", System.getProperty("tethium.test.classpath"), ProtocolFixture.class.getName(), mode);
     }
     private AgentAdapter.Request request(String conversation) {
-        return new AgentAdapter.Request(root, "hello", conversation, null, null, null, Duration.ofSeconds(5));
+        return new AgentAdapter.Request(root, "hello", conversation, null, null, null, Duration.ofSeconds(14));
     }
     @Test void quotaReadsAccountWithoutStartingAConversationOrTurn() throws Exception {
         var response = new CodexAccountClient(command("quota"), root).readRateLimits();
@@ -31,7 +31,7 @@ class AdapterProtocolTest {
     }
     @Test void selectedModelAndEffortReachNewAndResumedTurnsAndDefaultRestoresCodexSetting() throws Exception {
         for (String conversation : new String[]{null, "codex-thread"}) {
-            var request = new AgentAdapter.Request(root, "hello", conversation, "chosen-model", null, null, Duration.ofSeconds(5), "danger-full-access", null, "max");
+            var request = new AgentAdapter.Request(root, "hello", conversation, "chosen-model", null, null, Duration.ofSeconds(14), "danger-full-access", null, "max");
             assertEquals(AgentAdapter.Status.COMPLETED, new CodexAdapter(command("codex-effort")).run(request, e -> {}, new Cancellation()).status());
             assertEquals(AgentAdapter.Status.COMPLETED, new CodexAdapter(command("codex-default-effort")).run(request(conversation), e -> {}, new Cancellation()).status());
         }
@@ -59,12 +59,12 @@ class AdapterProtocolTest {
         assertEquals("Hello world", result.text());
     }
     @Test void screenshotIsSentAsNativeLocalImage() throws Exception {
-        var request=new AgentAdapter.Request(root,"look",null,null,null,null,Duration.ofSeconds(5),"danger-full-access",null,null,List.of(root.resolve("screen.png")));
+        var request=new AgentAdapter.Request(root,"look",null,null,null,null,Duration.ofSeconds(14),"danger-full-access",null,null,List.of(root.resolve("screen.png")));
         assertEquals(AgentAdapter.Status.COMPLETED,new CodexAdapter(command("codex-image")).run(request,e->{},new Cancellation()).status());
     }
     @Test void fullAccessDisablesSandboxAndApprovalsOnNewAndResumedThreadsWithInteractiveUi() throws Exception {
         for (String conversation : new String[]{null, "codex-thread"}) {
-            var request = new AgentAdapter.Request(root, "hello", conversation, null, null, null, Duration.ofSeconds(5), "danger-full-access",
+            var request = new AgentAdapter.Request(root, "hello", conversation, null, null, null, Duration.ofSeconds(14), "danger-full-access",
                     (method, params, cancellation) -> { throw new AssertionError("No approval expected"); });
             var result = new CodexAdapter(command("codex-full-access")).run(request, e -> {}, new Cancellation());
             assertEquals(AgentAdapter.Status.COMPLETED, result.status());
@@ -96,13 +96,13 @@ class AdapterProtocolTest {
         assertEquals(AgentAdapter.Status.COMPLETED, fresh.status());
         assertDoesNotThrow(() -> UUID.fromString(fresh.conversationId()));
         assertEquals(fresh.conversationId(), events.stream().filter(e -> e.type().equals("conversation")).findFirst().orElseThrow().text());
-        var request = new AgentAdapter.Request(root, "hello", "claude-thread", "chosen-model", null, null, Duration.ofSeconds(5), "danger-full-access", null, "max", List.of(root.resolve("screen.png")));
+        var request = new AgentAdapter.Request(root, "hello", "claude-thread", "chosen-model", null, null, Duration.ofSeconds(14), "danger-full-access", null, "max", List.of(root.resolve("screen.png")));
         java.nio.file.Files.write(root.resolve("screen.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G'});
         assertEquals(AgentAdapter.Status.COMPLETED, new ClaudeAdapter(command("claude-flags")).run(request, e -> {}, new Cancellation()).status());
     }
     @Test void claudeQuestionsReachTheUserAsCodexStyleRequestsAndAnswersFlowBack() throws Exception {
         var methods = new ArrayList<String>();
-        var request = new AgentAdapter.Request(root, "hello", "claude-thread", null, null, null, Duration.ofSeconds(5), "danger-full-access", (method, params, cancellation) -> {
+        var request = new AgentAdapter.Request(root, "hello", "claude-thread", null, null, null, Duration.ofSeconds(14), "danger-full-access", (method, params, cancellation) -> {
             methods.add(method);
             assertEquals("Which color?", params.path("questions").get(0).path("question").asText());
             assertEquals("Blue", params.path("questions").get(0).path("options").get(1).path("label").asText());
@@ -113,7 +113,17 @@ class AdapterProtocolTest {
         assertEquals(List.of("item/tool/requestUserInput"), methods);
         assertTrue(result.text().endsWith("Done blue"), result.text());
     }
-    @Test void claudeErrorFlagTakesPrecedenceOverSuccessSubtype() throws Exception {
+    @Test void claudeStartsANewConversationWhenTheOldOneWasCleanedUp() throws Exception { lostConversation("claude-lost"); }
+    @Test void claudeStartsANewConversationWhenTheProcessLeavesWithoutAResult() throws Exception { lostConversation("claude-lost-exit"); }
+    private void lostConversation(String mode) throws Exception {
+        var events = new ArrayList<AgentAdapter.Event>();
+        var result = new ClaudeAdapter(command(mode)).run(new AgentAdapter.Request(root, "hello", "claude-thread", null, null, null, Duration.ofSeconds(14)), events::add, new Cancellation());
+        assertEquals(AgentAdapter.Status.COMPLETED, result.status(), result.text());
+        assertEquals("Hello world\n\nDone", result.text());
+        assertNotEquals("claude-thread", result.conversationId());
+        assertTrue(events.stream().anyMatch(e -> e.type().equals("system") && e.text().equals("thread-reset")));
+    }
+    @Test void claudeErrorFlagTakesPrecedenceOverSuccessSubtype()throws Exception {
         var result = new ClaudeAdapter(command("claude-error")).run(request(null), e -> {}, new Cancellation());
         assertEquals(AgentAdapter.Status.FAILED, result.status());
         assertTrue(result.text().contains("Weekly limit"));

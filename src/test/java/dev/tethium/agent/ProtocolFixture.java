@@ -56,8 +56,18 @@ public final class ProtocolFixture {
     }
     /** Claude Code print mode: one user message in, streaming JSON out, control requests both ways. */
     private static void claude(String mode, List<String> args, BufferedReader input) throws Exception {
+        if (mode.startsWith("claude-lost") && args.contains("--resume")) {
+            // Verified against the real CLI: the reason goes to stderr and, unless it leaves at once, into an error result.
+            String reason = "No conversation found with session ID: " + args.get(args.indexOf("--resume") + 1);
+            System.err.println(reason); System.err.flush();
+            if (mode.equals("claude-lost")) output(Json.object("type", "result", "subtype", "error_during_execution", "is_error", true, "num_turns", 0, "errors", List.of(reason)));
+            return;
+        }
         var first = Json.parse(input.readLine());
-        if (!first.path("type").asText().equals("user") || !first.path("message").path("content").get(0).path("text").asText().equals("hello")) throw new AssertionError("User message must carry the prompt as a content block");
+        if (mode.startsWith("claude-lost")) {
+            String prompt = first.path("message").path("content").get(0).path("text").asText();
+            if (!prompt.contains("session_history") || !prompt.endsWith("hello")) throw new AssertionError("The new conversation must be told to rebuild its memory");
+        } else if (!first.path("type").asText().equals("user") || !first.path("message").path("content").get(0).path("text").asText().equals("hello")) throw new AssertionError("User message must carry the prompt as a content block");
         int resume = args.indexOf("--resume"), fresh = args.indexOf("--session-id");
         String session = resume >= 0 ? args.get(resume + 1) : fresh >= 0 ? args.get(fresh + 1) : "claude-thread";
         if (mode.equals("claude-flags")) {
