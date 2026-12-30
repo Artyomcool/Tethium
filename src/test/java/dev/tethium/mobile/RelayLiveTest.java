@@ -33,6 +33,13 @@ class RelayLiveTest {
                 phone.send(Frames.HTTP_REQUEST,Json.object("id",2,"path","/gateway/status","method","GET","headers",Json.object(),"approved",false));var body=new ByteArrayOutputStream();JsonNode part;do{part=phone.expect(Frames.HTTP_RESPONSE);if(part.path("id").asInt()!=2)continue;if(part.path("body").isBinary())body.write(part.path("body").binaryValue());}while(!part.path("done").asBoolean());assertTrue(Json.MAPPER.readTree(body.toByteArray()).path("traffic").has("today"));
                 phone.send(Frames.HTTP_REQUEST,Json.object("id",3,"path","/apk","method","GET","headers",Json.object(),"approved",false));do{part=phone.expect(Frames.HTTP_RESPONSE);}while(part.path("id").asInt()!=3);assertEquals(428,part.path("status").asInt());
                 phone.send(Frames.HTTP_REQUEST,Json.object("id",4,"path","/svc/ahchecklist/ping","method","GET","headers",Json.object("Authorization","Bearer "+serviceToken),"approved",false));body.reset();do{part=phone.expect(Frames.HTTP_RESPONSE);if(part.path("id").asInt()!=4)continue;if(part.path("body").isBinary())body.write(part.path("body").binaryValue());}while(!part.path("done").asBoolean());assertEquals("ah-ok",body.toString());
+                // A file that takes longer than the 10 s between two probes of the relay: a probe used to collide with a chunk and cut it off.
+                byte[] apk=new byte[40_000_000];new Random(7).nextBytes(apk);Files.write(project.resolve("big.apk"),apk);Files.writeString(project.resolve(".tethium-apps.json"),"{\"apps\":[{\"packageName\":\"a.big\",\"versionCode\":1,\"apk\":\"big.apk\"}]}");
+                phone.send(Frames.REQUEST,Json.object("id",5,"path","/apps","post",false));do{response=phone.expect(Frames.RESPONSE);}while(response.path("id").asInt()!=5);String path="";for(var app:response.path("result").path("apps"))if(app.path("packageName").asText().equals("a.big"))path=app.path("path").asText();assertTrue(path.startsWith("/apps/"),response.toString());
+                for(int id=6;id<8;id++){
+                    long started=System.nanoTime();phone.send(Frames.HTTP_REQUEST,Json.object("id",id,"path",path,"method","GET","headers",Json.object(),"approved",true));body.reset();do{part=phone.expect(Frames.HTTP_RESPONSE);if(part.path("id").asInt()!=id)continue;assertEquals("",part.path("error").asText(),"after "+body.size()+" bytes");if(part.path("body").isBinary())body.write(part.path("body").binaryValue());}while(part.path("id").asInt()!=id||!part.path("done").asBoolean());
+                    System.out.println("40 MB through the relay in "+(System.nanoTime()-started)/1_000_000+" ms");assertArrayEquals(apk,body.toByteArray());
+                }
             }
         }finally{service.stop(0);}
     }

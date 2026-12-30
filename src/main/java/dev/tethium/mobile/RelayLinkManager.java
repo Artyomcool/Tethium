@@ -69,7 +69,8 @@ final class RelayLinkManager implements AutoCloseable {
                     while(!closed&&!listener.closed.isDone()){
                         long probe=listener.probe();
                         try{listener.closed.get(10,TimeUnit.SECONDS);}catch(TimeoutException ignored){}
-                        if(!listener.closed.isDone()&&listener.lastProbeAck<probe)throw new IOException("Cloudflare relay probe timed out");
+                        // During a large file the answer waits behind its chunks; the chunks themselves then show that the link is alive.
+                        if(!listener.closed.isDone()&&listener.lastProbeAck<probe&&(listener.lastSent<=probe||System.currentTimeMillis()-listener.lastProbeAck>60_000))throw new IOException("Cloudflare relay probe timed out");
                     }
                     listener.closed.join();
                 }
@@ -90,11 +91,12 @@ final class RelayLinkManager implements AutoCloseable {
         private final CompletableFuture<Void> closed=new CompletableFuture<>();
         private ByteArrayOutputStream message=new ByteArrayOutputStream();
         private volatile WebSocket socket;
-        private volatile long lastProbeAck;
+        private final java.util.concurrent.locks.ReentrantLock sending=new java.util.concurrent.locks.ReentrantLock(true);
+        private volatile long lastProbeAck=System.currentTimeMillis(),lastSent;
         RelayListener(RelayCrypto crypto,TrafficLedger traffic){this.crypto=crypto;this.traffic=traffic;}
         LinkChannel channel(){return new LinkChannel(){
             public byte[] read()throws IOException{try{byte[] value=incoming.take();if(value==CLOSED)throw new EOFException("Relay closed");return value;}catch(InterruptedException e){Thread.currentThread().interrupt();throw new EOFException("Relay interrupted");}}
-            public void send(byte[] raw)throws IOException{WebSocket current=socket;if(current==null||current.isOutputClosed())throw new EOFException("Relay closed");if(!traffic.allowRelay()){current.sendClose(4008,"daily budget");throw new IOException("Cloudflare daily safety budget reached");}byte[] envelope=crypto.seal(Frames.pack(raw));traffic.bytes(true,true,envelope.length);traffic.relayMessage();try{current.sendBinary(ByteBuffer.wrap(envelope),true).join();}catch(Exception e){throw new IOException("Relay send failed",e);}}
+            public void send(byte[] raw)throws IOException{WebSocket current=socket;if(current==null||current.isOutputClosed())throw new EOFException("Relay closed");if(!traffic.allowRelay()){current.sendClose(4008,"daily budget");throw new IOException("Cloudflare daily safety budget reached");}byte[] envelope=crypto.seal(Frames.pack(raw));traffic.bytes(true,true,envelope.length);traffic.relayMessage();try{exclusive(()->current.sendBinary(ByteBuffer.wrap(envelope),true));lastSent=System.currentTimeMillis();}catch(Exception e){throw new IOException("Relay send failed",e);}}
             public boolean open(){WebSocket current=socket;return current!=null&&!current.isInputClosed()&&!current.isOutputClosed();}
             public boolean remote(){return true;}
             public String peer(){return "Cloudflare relay";}
@@ -103,8 +105,12 @@ final class RelayLinkManager implements AutoCloseable {
         public void onOpen(WebSocket socket){this.socket=socket;socket.request(1);}
         long probe()throws IOException{
             WebSocket current=socket;if(current==null||current.isOutputClosed())throw new EOFException("Relay closed");
-            long sent=System.currentTimeMillis();
-            try{current.sendText("@tethium-host-probe",true).join();return sent;}catch(Exception e){throw new IOException("Relay probe failed",e);}
+            try{long[] sent={0};exclusive(()->{sent[0]=System.currentTimeMillis();return current.sendText("@tethium-host-probe",true);});return sent[0];}catch(Exception e){throw new IOException("Relay probe failed",e);}
+        }
+        /** The JDK's WebSocket refuses a second send while one is in flight ("Send pending"): a probe in the middle of a file used to end the link. */
+        private void exclusive(java.util.function.Supplier<CompletableFuture<WebSocket>> send)throws Exception{
+            if(!sending.tryLock(60,TimeUnit.SECONDS))throw new IOException("Relay stalled");
+            try{send.get().get(60,TimeUnit.SECONDS);}finally{sending.unlock();}
         }
         public CompletionStage<?> onText(WebSocket socket,CharSequence data,boolean last){if(last&&data.toString().equals("@tethium-host-ok"))lastProbeAck=System.currentTimeMillis();socket.request(1);return null;}
         public CompletionStage<?> onBinary(WebSocket socket,ByteBuffer data,boolean last){byte[] part=new byte[data.remaining()];data.get(part);message.write(part,0,part.length);if(last){byte[] envelope=message.toByteArray();message=new ByteArrayOutputStream();try{traffic.bytes(true,false,envelope.length);traffic.relayMessage();if(!traffic.allowRelay()){socket.sendClose(4008,"daily budget");finish();return null;}incoming.add(Frames.unpack(crypto.open(envelope)));}catch(Exception e){socket.abort();finish();}}socket.request(1);return null;}
