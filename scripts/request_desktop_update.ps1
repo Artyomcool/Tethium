@@ -80,7 +80,8 @@ function PruneAfterInstall([string]$installed,[string[]]$alsoKeep) {
     }
     # build\desktop-x\Tethium\Tethium.exe; anything else (probes, fixtures) has no build directory to tidy.
     $root=Split-Path (Split-Path (Split-Path $installed))
-    if ((Split-Path $root -Leaf) -ne 'build') { return }
+    # An isolated Gradle build directory (AGENTS.md) puts the packages one level deeper: build\<name>\desktop-x.
+    if ((Split-Path $root -Leaf) -ne 'build' -and (Split-Path (Split-Path $root) -Leaf) -ne 'build') { return }
     $used=(Get-CimInstance Win32_Process | ForEach-Object { [string]$_.CommandLine+' '+[string]$_.ExecutablePath }) -join "`n"
     $keep=@(@($installed)+@($alsoKeep | Where-Object { $_ }) | ForEach-Object { Split-Path (Split-Path ([IO.Path]::GetFullPath($_))) })
     $recent=[DateTime]::UtcNow.AddHours(-2)

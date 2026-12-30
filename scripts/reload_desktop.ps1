@@ -195,6 +195,8 @@ try {
     if ($RestartWorkloads -and ($oldHealth.restartProtocol -ne 1 -or $candidateHealth.restartProtocol -ne 1)) { throw 'Install a restart-capable core with an ordinary hot update first' }
     $null=Api $probeHost '/state'
     $null=Api $probeHost '/updates/shutdown' @{}; WaitExit $probeHost.pid; $probeHost=$null
+    # The check is over; the copy is as large as the database itself and a rollback uses before-core.db.
+    Remove-Item -LiteralPath $probeData -Recurse -Force -ErrorAction SilentlyContinue
     $clientId=[Guid]::NewGuid().ToString(); $clientFile=Join-Path $DataPath ('clients/'+$clientId+'.json')
     Status 'starting-window' 'Starting the candidate window while the existing window and runs continue.'
     $arguments=@('--hidden',('--instance='+$clientId),('--app-path='+$AppPath),('--data='+$DataPath)); if ($SessionId) { $arguments+=('--session='+$SessionId) }
